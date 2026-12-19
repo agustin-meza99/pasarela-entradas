@@ -1,4 +1,4 @@
-import { useState, useEffect, type SubmitEvent } from "react";
+import { useState, useEffect, useCallback, type SubmitEvent } from "react";
 import type { AsientoBackend, ReservaActiva, EntradaGenerada } from "../types/compra";
 
 interface Props {
@@ -25,6 +25,22 @@ declare global {
 
 const CULQI_PUBLIC_KEY = "pk_test_7vR4Aqi7NhT2kKNF";
 
+const getClaseAsiento = (esMio: boolean, ocupado: boolean) => {
+  if (esMio) {
+    return "bg-green-600 text-white shadow-md ring-2 ring-green-300";
+  }
+  if (ocupado) {
+    return "bg-gray-300 text-gray-400 cursor-not-allowed";
+  }
+  return "bg-amber-100 text-amber-900 border border-amber-400 hover:bg-amber-500 hover:text-white";
+};
+
+const formatTiempo = (segundos: number) => {
+  const m = Math.floor(segundos / 60);
+  const s = segundos % 60;
+  return `${m.toString().padStart(2, "0")}:${s.toString().padStart(2, "0")}`;
+};
+
 export default function CheckoutCulqiModal({
   eventoId,
   pase,
@@ -48,7 +64,7 @@ export default function CheckoutCulqiModal({
     cvv: "",
   });
 
-  const getHeaders = () => {
+  const getHeaders = useCallback(() => {
     const h: Record<string, string> = {
       "Content-Type": "application/json",
     };
@@ -56,10 +72,10 @@ export default function CheckoutCulqiModal({
       h["X-Pase"] = pase;
     }
     return h;
-  };
+  }, [pase]);
 
   // 1. Cargar asientos del evento desde el backend Go
-  const cargarAsientos = async () => {
+  const cargarAsientos = useCallback(async () => {
     try {
       setCargando(true);
       const res = await fetch(`/api/eventos/${eventoId}/asientos`, {
@@ -76,13 +92,15 @@ export default function CheckoutCulqiModal({
       setAsientos(data);
 
       const mio = data.find((a) => a.mio);
-      if (mio && !reserva) {
-        setReserva({
-          id: mio.id,
-          etiqueta: `${mio.fila}-${mio.numero}`,
-          precio: mio.precio,
-          hasta: mio.reservado_hasta ? new Date(mio.reservado_hasta) : new Date(Date.now() + 300000),
-        });
+      if (mio) {
+        setReserva((prev) =>
+          prev ?? {
+            id: mio.id,
+            etiqueta: `${mio.fila}-${mio.numero}`,
+            precio: mio.precio,
+            hasta: mio.reservado_hasta ? new Date(mio.reservado_hasta) : new Date(Date.now() + 300000),
+          }
+        );
       }
     } catch (err: unknown) {
       if (err instanceof Error) {
@@ -91,15 +109,20 @@ export default function CheckoutCulqiModal({
     } finally {
       setCargando(false);
     }
-  };
+  }, [eventoId, getHeaders, onExpirarPase]);
 
   useEffect(() => {
-    void cargarAsientos();
+    const initTimer = setTimeout(() => {
+      void cargarAsientos();
+    }, 0);
     const interval = setInterval(() => {
       void cargarAsientos();
     }, 6000);
-    return () => clearInterval(interval);
-  }, [eventoId]);
+    return () => {
+      clearTimeout(initTimer);
+      clearInterval(interval);
+    };
+  }, [cargarAsientos]);
 
   // 2. Temporizador de reserva de asiento (5 minutos)
   useEffect(() => {
@@ -115,10 +138,10 @@ export default function CheckoutCulqiModal({
       }
     }, 1000);
     return () => clearInterval(interval);
-  }, [reserva]);
+  }, [reserva, cargarAsientos]);
 
   // Función común para cobrar el token (sea de Culqi Checkout o simulado)
-  const procesarTokenEnBackend = async (tokenId: string, compradorNom: string, compradorEmail: string, asientoId: number) => {
+  const procesarTokenEnBackend = useCallback(async (tokenId: string, compradorNom: string, compradorEmail: string, asientoId: number) => {
     setProcesandoPago(true);
     setMensajeError(null);
     try {
@@ -173,7 +196,7 @@ export default function CheckoutCulqiModal({
     } finally {
       setProcesandoPago(false);
     }
-  };
+  }, [getHeaders, onExpirarPase, reserva]);
 
   // 3. Configurar Callback Oficial de Culqi Checkout v4
   useEffect(() => {
@@ -190,7 +213,7 @@ export default function CheckoutCulqiModal({
         setMensajeError(window.Culqi.error.user_message || "Error en el Checkout de Culqi");
       }
     };
-  }, [reserva, form]);
+  }, [reserva, form, procesarTokenEnBackend]);
 
   const abrirCulqiCheckoutModal = () => {
     if (!reserva) return;
@@ -277,8 +300,8 @@ export default function CheckoutCulqiModal({
       // Paso 1: Tokenización directa con Culqi API v2 (ISO 25010 - PCI-DSS)
       try {
         const partesVence = form.vencimiento.split("/");
-        const mes = parseInt(partesVence[0]?.trim() || "0", 10);
-        let anio = parseInt(partesVence[1]?.trim() || "0", 10);
+        const mes = Number.parseInt(partesVence[0]?.trim() || "0", 10);
+        let anio = Number.parseInt(partesVence[1]?.trim() || "0", 10);
         if (anio < 100) anio = 2000 + anio;
         const numLimpio = form.numero.replace(/\s+/g, "");
 
@@ -378,21 +401,6 @@ export default function CheckoutCulqiModal({
       }
       setProcesandoPago(false);
     }
-  };
-
-  const getClaseAsiento = (esMio: boolean, ocupado: boolean) => {
-    if (esMio) {
-      return "bg-green-600 text-white shadow-md ring-2 ring-green-300";
-    }
-    if (ocupado) {
-      return "bg-gray-300 text-gray-400 cursor-not-allowed";
-    }
-    return "bg-amber-100 text-amber-900 border border-amber-400 hover:bg-amber-500 hover:text-white";
-  };
-  const formatTiempo = (segundos: number) => {
-    const m = Math.floor(segundos / 60);
-    const s = segundos % 60;
-    return `${m.toString().padStart(2, "0")}:${s.toString().padStart(2, "0")}`;
   };
 
   // Agrupación de asientos por fila

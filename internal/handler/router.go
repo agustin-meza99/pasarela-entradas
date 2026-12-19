@@ -16,9 +16,11 @@ import (
 	"pasarela-entradas/internal/service"
 )
 
-const (
-	ErrMetodoNoPermitido = "Método no permitido"
-	ErrCuerpoInvalido    = "Cuerpo inválido"
+const ErrCuerpoInvalido = "Cuerpo inválido"
+
+var (
+	errSalaRequerida  = errors.New("debes pasar por la sala de espera")
+	errFaltaCabecera  = errors.New("falta la cabecera X-Sesion")
 )
 
 type DependenciasRouter struct {
@@ -65,30 +67,31 @@ func NuevoRouter(deps DependenciasRouter) *RouterHandler {
 
 func (h *RouterHandler) rutas() {
 	// Pasarela simulada
-	h.mux.HandleFunc("/simulador-pasarela/tokenizar", h.tokenizar)
+	h.mux.HandleFunc("POST /simulador-pasarela/tokenizar", h.tokenizar)
 
 	// API Informativa
-	h.mux.HandleFunc("/api/config", h.verConfig)
-	h.mux.HandleFunc("/api/salud", h.salud)
-	h.mux.HandleFunc("/api/metricas/reiniciar", h.reiniciarMetricas)
+	h.mux.HandleFunc("GET /api/config", h.verConfig)
+	h.mux.HandleFunc("GET /api/salud", h.salud)
+	h.mux.HandleFunc("POST /api/metricas/reiniciar", h.reiniciarMetricas)
 
 	// Sala de espera
-	h.mux.HandleFunc("/api/sala/entrar", h.salaEntrar)
-	h.mux.HandleFunc("/api/sala/", h.salaConsultar)
+	h.mux.HandleFunc("POST /api/sala/entrar", h.salaEntrar)
+	h.mux.HandleFunc("GET /api/sala/{ticket}", h.salaConsultar)
 
 	// Eventos y asientos
-	h.mux.HandleFunc("/api/eventos", h.listarEventos)
-	h.mux.HandleFunc("/api/eventos/", h.enrutarEventoSubrecursos)
+	h.mux.HandleFunc("GET /api/eventos", h.listarEventos)
+	h.mux.HandleFunc("GET /api/eventos/{id}", h.obtenerEvento)
+	h.mux.HandleFunc("GET /api/eventos/{id}/asientos", h.listarAsientos)
 
 	// Reservas y compras
-	h.mux.HandleFunc("/api/reservas", h.crearReserva)
-	h.mux.HandleFunc("/api/reservas/", h.cancelarReserva)
-	h.mux.HandleFunc("/api/pagos", h.pagar)
+	h.mux.HandleFunc("POST /api/reservas", h.crearReserva)
+	h.mux.HandleFunc("DELETE /api/reservas/{id}", h.cancelarReserva)
+	h.mux.HandleFunc("POST /api/pagos", h.pagar)
 
 	// Entradas y validación puerta
-	h.mux.HandleFunc("/api/entradas/", h.verEntrada)
-	h.mux.HandleFunc("/api/admin/resumen", h.adminResumen)
-	h.mux.HandleFunc("/api/admin/validar", h.adminValidar)
+	h.mux.HandleFunc("GET /api/entradas/{codigo}", h.verEntrada)
+	h.mux.HandleFunc("GET /api/admin/resumen", h.adminResumen)
+	h.mux.HandleFunc("POST /api/admin/validar", h.adminValidar)
 
 	// Archivos estáticos frontend (UI existente)
 	h.mux.Handle("/", h.fileServe)
@@ -108,9 +111,7 @@ func (h *RouterHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if !permitido {
 			h.metricas.Sumar("bloqueos_antibots", 1)
 			w.Header().Set("Retry-After", strconv.Itoa(espera))
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusTooManyRequests)
-			_ = json.NewEncoder(w).Encode(map[string]string{"detail": "Demasiadas solicitudes. Espera unos segundos."})
+			h.responderError(w, http.StatusTooManyRequests, "Demasiadas solicitudes. Espera unos segundos.")
 			return
 		}
 	}
@@ -129,57 +130,75 @@ func (h *RouterHandler) responderError(w http.ResponseWriter, status int, mensaj
 	h.responderJSON(w, status, map[string]string{"detail": mensaje})
 }
 
+func (h *RouterHandler) leerJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
+	if err := json.NewDecoder(r.Body).Decode(dst); err != nil {
+		h.responderError(w, http.StatusUnprocessableEntity, ErrCuerpoInvalido)
+		return false
+	}
+	return true
+}
+
 func (h *RouterHandler) identificarCliente(r *http.Request) (string, error) {
 	if h.cfg.ModoReserva == "sala" {
 		pase := r.Header.Get("X-Pase")
 		if pase == "" {
-			return "", errors.New("Debes pasar por la sala de espera")
+			return "", errSalaRequerida
 		}
 		ticket := h.sala.ValidarPase(pase)
 		if ticket == "" {
-			return "", errors.New("Debes pasar por la sala de espera")
+			return "", errSalaRequerida
 		}
 		return ticket, nil
 	}
 	sesion := r.Header.Get("X-Sesion")
 	if sesion == "" || len(sesion) > 64 {
-		return "", errors.New("Falta la cabecera X-Sesion")
+		return "", errFaltaCabecera
 	}
 	return sesion, nil
 }
 
-func (h *RouterHandler) verificarAdmin(r *http.Request) bool {
+func (h *RouterHandler) exigirCliente(w http.ResponseWriter, r *http.Request) (string, bool) {
+	cliente, err := h.identificarCliente(r)
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, errSalaRequerida) {
+			status = http.StatusForbidden
+		}
+		h.responderError(w, status, err.Error())
+		return "", false
+	}
+	return cliente, true
+}
+
+func (h *RouterHandler) exigirAdmin(w http.ResponseWriter, r *http.Request) bool {
 	if h.cfg.AdminClave == "" {
+		h.responderError(w, http.StatusUnauthorized, "Clave de administrador incorrecta")
 		return false
 	}
 	clave := r.Header.Get("X-Clave-Admin")
 	if clave == "" || !hmac.Equal([]byte(clave), []byte(h.cfg.AdminClave)) {
 		h.metricas.Sumar("admin_clave_incorrecta", 1)
+		h.responderError(w, http.StatusUnauthorized, "Clave de administrador incorrecta")
 		return false
 	}
 	return true
 }
 
 func (h *RouterHandler) tokenizar(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		h.responderError(w, http.StatusMethodNotAllowed, ErrMetodoNoPermitido)
-		return
-	}
 	var datos struct {
 		Numero      string `json:"numero"`
 		Vencimiento string `json:"vencimiento"`
 		CVV         string `json:"cvv"`
 		Titular     string `json:"titular"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&datos); err != nil {
-		h.responderError(w, http.StatusUnprocessableEntity, ErrCuerpoInvalido)
+	if !h.leerJSON(w, r, &datos) {
 		return
 	}
 	if h.simulador == nil {
 		h.responderError(w, http.StatusServiceUnavailable, "Simulador no disponible")
 		return
 	}
-	res, err := h.simulador.Tokenizar(datos.Numero, datos.Vencimiento, datos.CVV, datos.Titular)
+	res, err := h.simulador.Tokenizar(datos.Numero, datos.Vencimiento, datos.Titular)
 	if err != nil {
 		h.responderError(w, http.StatusUnprocessableEntity, err.Error())
 		return
@@ -187,7 +206,7 @@ func (h *RouterHandler) tokenizar(w http.ResponseWriter, r *http.Request) {
 	h.responderJSON(w, http.StatusOK, res)
 }
 
-func (h *RouterHandler) verConfig(w http.ResponseWriter, r *http.Request) {
+func (h *RouterHandler) verConfig(w http.ResponseWriter, _ *http.Request) {
 	h.responderJSON(w, http.StatusOK, map[string]any{
 		"modo":             h.cfg.ModoReserva,
 		"reserva_minutos":  h.cfg.ReservaMinutos,
@@ -197,7 +216,7 @@ func (h *RouterHandler) verConfig(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (h *RouterHandler) salud(w http.ResponseWriter, r *http.Request) {
+func (h *RouterHandler) salud(w http.ResponseWriter, _ *http.Request) {
 	h.responderJSON(w, http.StatusOK, map[string]any{
 		"ok":       true,
 		"modo":     h.cfg.ModoReserva,
@@ -207,27 +226,19 @@ func (h *RouterHandler) salud(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (h *RouterHandler) reiniciarMetricas(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		h.responderError(w, http.StatusMethodNotAllowed, ErrMetodoNoPermitido)
-		return
-	}
+func (h *RouterHandler) reiniciarMetricas(w http.ResponseWriter, _ *http.Request) {
 	h.metricas.Reiniciar()
 	h.responderJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-func (h *RouterHandler) salaEntrar(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		h.responderError(w, http.StatusMethodNotAllowed, ErrMetodoNoPermitido)
-		return
-	}
+func (h *RouterHandler) salaEntrar(w http.ResponseWriter, _ *http.Request) {
 	ticket, posicion := h.sala.Entrar()
 	h.metricas.Sumar("sala_llegadas", 1)
 	h.responderJSON(w, http.StatusOK, map[string]any{"ticket": ticket, "posicion": posicion})
 }
 
 func (h *RouterHandler) salaConsultar(w http.ResponseWriter, r *http.Request) {
-	ticket := strings.TrimPrefix(r.URL.Path, "/api/sala/")
+	ticket := r.PathValue("ticket")
 	if ticket == "" {
 		h.responderError(w, http.StatusBadRequest, "Falta ticket")
 		return
@@ -249,68 +260,54 @@ func (h *RouterHandler) listarEventos(w http.ResponseWriter, r *http.Request) {
 	h.responderJSON(w, http.StatusOK, eventos)
 }
 
-func (h *RouterHandler) enrutarEventoSubrecursos(w http.ResponseWriter, r *http.Request) {
-	partes := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
-	if len(partes) == 3 { // /api/eventos/{id}
-		id, err := strconv.Atoi(partes[2])
-		if err != nil {
-			h.responderError(w, http.StatusBadRequest, "ID de evento inválido")
-			return
-		}
-		ev, err := h.repo.ObtenerEvento(r.Context(), id)
-		if err != nil {
-			h.responderError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		if ev == nil {
-			h.responderError(w, http.StatusNotFound, "Ese evento no existe")
-			return
-		}
-		h.responderJSON(w, http.StatusOK, ev)
-		return
-	} else if len(partes) == 4 && partes[3] == "asientos" { // /api/eventos/{id}/asientos
-		id, err := strconv.Atoi(partes[2])
-		if err != nil {
-			h.responderError(w, http.StatusBadRequest, "ID de evento inválido")
-			return
-		}
-		cliente := ""
-		if xPase := r.Header.Get("X-Pase"); xPase != "" {
-			cliente = h.sala.ValidarPase(xPase)
-		} else {
-			cliente = r.Header.Get("X-Sesion")
-		}
-		asientos, err := h.repo.ListarAsientos(r.Context(), id, cliente)
-		if err != nil {
-			h.responderError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		h.responderJSON(w, http.StatusOK, asientos)
+func (h *RouterHandler) obtenerEvento(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.Atoi(r.PathValue("id"))
+	if err != nil {
+		h.responderError(w, http.StatusBadRequest, "ID de evento inválido")
 		return
 	}
-	h.responderError(w, http.StatusNotFound, "Ruta no encontrada")
+	ev, err := h.repo.ObtenerEvento(r.Context(), id)
+	if err != nil {
+		h.responderError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if ev == nil {
+		h.responderError(w, http.StatusNotFound, "Ese evento no existe")
+		return
+	}
+	h.responderJSON(w, http.StatusOK, ev)
+}
+
+func (h *RouterHandler) listarAsientos(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.Atoi(r.PathValue("id"))
+	if err != nil {
+		h.responderError(w, http.StatusBadRequest, "ID de evento inválido")
+		return
+	}
+	cliente := ""
+	if xPase := r.Header.Get("X-Pase"); xPase != "" {
+		cliente = h.sala.ValidarPase(xPase)
+	} else {
+		cliente = r.Header.Get("X-Sesion")
+	}
+	asientos, err := h.repo.ListarAsientos(r.Context(), id, cliente)
+	if err != nil {
+		h.responderError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	h.responderJSON(w, http.StatusOK, asientos)
 }
 
 func (h *RouterHandler) crearReserva(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		h.responderError(w, http.StatusMethodNotAllowed, ErrMetodoNoPermitido)
-		return
-	}
-	cliente, err := h.identificarCliente(r)
-	if err != nil {
-		status := http.StatusBadRequest
-		if strings.Contains(err.Error(), "sala") {
-			status = http.StatusForbidden
-		}
-		h.responderError(w, status, err.Error())
+	cliente, ok := h.exigirCliente(w, r)
+	if !ok {
 		return
 	}
 
 	var req struct {
 		AsientoID int `json:"asiento_id"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		h.responderError(w, http.StatusUnprocessableEntity, ErrCuerpoInvalido)
+	if !h.leerJSON(w, r, &req) {
 		return
 	}
 
@@ -338,29 +335,19 @@ func (h *RouterHandler) crearReserva(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *RouterHandler) cancelarReserva(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodDelete {
-		h.responderError(w, http.StatusMethodNotAllowed, ErrMetodoNoPermitido)
-		return
-	}
-	cliente, err := h.identificarCliente(r)
-	if err != nil {
-		status := http.StatusBadRequest
-		if strings.Contains(err.Error(), "sala") {
-			status = http.StatusForbidden
-		}
-		h.responderError(w, status, err.Error())
+	cliente, ok := h.exigirCliente(w, r)
+	if !ok {
 		return
 	}
 
-	partes := strings.Split(r.URL.Path, "/")
-	asientoID, err := strconv.Atoi(partes[len(partes)-1])
+	asientoID, err := strconv.Atoi(r.PathValue("id"))
 	if err != nil {
 		h.responderError(w, http.StatusBadRequest, "ID inválido")
 		return
 	}
 
-	ok, err := h.repo.Liberar(r.Context(), asientoID, cliente)
-	if err != nil || !ok {
+	liberado, err := h.repo.Liberar(r.Context(), asientoID, cliente)
+	if err != nil || !liberado {
 		h.responderError(w, http.StatusNotFound, "No tienes una reserva activa en ese asiento")
 		return
 	}
@@ -368,17 +355,8 @@ func (h *RouterHandler) cancelarReserva(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *RouterHandler) pagar(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		h.responderError(w, http.StatusMethodNotAllowed, ErrMetodoNoPermitido)
-		return
-	}
-	cliente, err := h.identificarCliente(r)
-	if err != nil {
-		status := http.StatusBadRequest
-		if strings.Contains(err.Error(), "sala") {
-			status = http.StatusForbidden
-		}
-		h.responderError(w, status, err.Error())
+	cliente, ok := h.exigirCliente(w, r)
+	if !ok {
 		return
 	}
 
@@ -388,8 +366,7 @@ func (h *RouterHandler) pagar(w http.ResponseWriter, r *http.Request) {
 		Email     string `json:"email"`
 		TokenPago string `json:"token_pago"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		h.responderError(w, http.StatusUnprocessableEntity, ErrCuerpoInvalido)
+	if !h.leerJSON(w, r, &req) {
 		return
 	}
 
@@ -428,7 +405,7 @@ func (h *RouterHandler) pagar(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *RouterHandler) verEntrada(w http.ResponseWriter, r *http.Request) {
-	codigo := strings.TrimPrefix(r.URL.Path, "/api/entradas/")
+	codigo := r.PathValue("codigo")
 	email := r.URL.Query().Get("email")
 	if codigo == "" || email == "" {
 		h.responderError(w, http.StatusBadRequest, "Faltan código y correo")
@@ -452,8 +429,7 @@ func (h *RouterHandler) verEntrada(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *RouterHandler) adminResumen(w http.ResponseWriter, r *http.Request) {
-	if !h.verificarAdmin(r) {
-		h.responderError(w, http.StatusUnauthorized, "Clave de administrador incorrecta")
+	if !h.exigirAdmin(w, r) {
 		return
 	}
 	res, err := h.repo.ResumenAdmin(r.Context())
@@ -465,20 +441,14 @@ func (h *RouterHandler) adminResumen(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *RouterHandler) adminValidar(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		h.responderError(w, http.StatusMethodNotAllowed, ErrMetodoNoPermitido)
-		return
-	}
-	if !h.verificarAdmin(r) {
-		h.responderError(w, http.StatusUnauthorized, "Clave de administrador incorrecta")
+	if !h.exigirAdmin(w, r) {
 		return
 	}
 
 	var req struct {
 		Contenido string `json:"contenido"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		h.responderError(w, http.StatusUnprocessableEntity, ErrCuerpoInvalido)
+	if !h.leerJSON(w, r, &req) {
 		return
 	}
 

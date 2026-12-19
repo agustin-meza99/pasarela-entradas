@@ -9,7 +9,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
@@ -60,25 +59,17 @@ type TokenTarjeta struct {
 }
 
 type PasarelaSimulada struct {
-	mu             sync.Mutex
-	tokens         map[string]TokenTarjeta
-	cargos         map[string]map[string]any
-	latenciaMs     int
-	culqiSecretKey string
-	httpClient     *http.Client
+	mu         sync.Mutex
+	tokens     map[string]TokenTarjeta
+	cargos     map[string]map[string]any
+	latenciaMs int
 }
 
-func NuevaPasarela(latenciaMs int, culqiSecretKey ...string) *PasarelaSimulada {
-	key := ""
-	if len(culqiSecretKey) > 0 {
-		key = culqiSecretKey[0]
-	}
+func NuevaPasarela(latenciaMs int) *PasarelaSimulada {
 	return &PasarelaSimulada{
-		tokens:         make(map[string]TokenTarjeta),
-		cargos:         make(map[string]map[string]any),
-		latenciaMs:     latenciaMs,
-		culqiSecretKey: key,
-		httpClient:     &http.Client{Timeout: 10 * time.Second},
+		tokens:     make(map[string]TokenTarjeta),
+		cargos:     make(map[string]map[string]any),
+		latenciaMs: latenciaMs,
 	}
 }
 
@@ -132,13 +123,14 @@ func (p *PasarelaSimulada) EstaVencida(vencimiento string) bool {
 	return false
 }
 
-func (p *PasarelaSimulada) Tokenizar(numero, vencimiento, cvv, titular string) (map[string]string, error) {
-	numLimpio := ""
+func (p *PasarelaSimulada) Tokenizar(numero, vencimiento, titular string) (map[string]string, error) {
+	var sb strings.Builder
 	for _, c := range numero {
 		if c >= '0' && c <= '9' {
-			numLimpio += string(c)
+			sb.WriteRune(c)
 		}
 	}
+	numLimpio := sb.String()
 
 	if len(numLimpio) < 13 || len(numLimpio) > 19 || !p.LuhnValido(numLimpio) {
 		return nil, errors.New("número de tarjeta inválido")
@@ -173,7 +165,7 @@ func (p *PasarelaSimulada) Tokenizar(numero, vencimiento, cvv, titular string) (
 	}, nil
 }
 
-func (p *PasarelaSimulada) Cobrar(ctx context.Context, token string, monto float64, descripcion, email string) (map[string]any, error) {
+func (p *PasarelaSimulada) Cobrar(ctx context.Context, token string, monto float64, _, _ string) (map[string]any, error) {
 	if p.latenciaMs > 0 {
 		select {
 		case <-ctx.Done():
@@ -249,10 +241,7 @@ func (l *LimitadorPeticiones) Permitir(ip string) (bool, int) {
 	if len(marcas) >= l.maximo {
 		espera := l.ventana - ahora.Sub(marcas[0])
 		l.historial[ip] = marcas
-		sec := int(espera.Seconds())
-		if sec < 1 {
-			sec = 1
-		}
+		sec := max(int(espera.Seconds()), 1)
 		return false, sec
 	}
 

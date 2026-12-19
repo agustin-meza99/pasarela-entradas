@@ -55,10 +55,7 @@ func (s *SalaEspera) IniciarAdmitidor(stop <-chan struct{}) {
 	ticker := time.NewTicker(intervalo)
 	defer ticker.Stop()
 
-	lote := int64(s.admitidosPorSeg / 2)
-	if lote < 1 {
-		lote = 1
-	}
+	lote := max(int64(s.admitidosPorSeg/2), 1)
 
 	for {
 		select {
@@ -126,10 +123,7 @@ func (s *SalaEspera) Entrar() (string, int64) {
 	ahora := time.Now().Unix()
 	s.turnos[ticket] = turnoInfo{numero: s.ultimoTurno, llegada: ahora}
 
-	posicion := s.ultimoTurno - s.admitidoHasta
-	if posicion < 0 {
-		posicion = 0
-	}
+	posicion := max(s.ultimoTurno-s.admitidoHasta, 0)
 	return ticket, posicion
 }
 
@@ -162,10 +156,7 @@ func (s *SalaEspera) Resumen() ResumenSala {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	enCola := s.ultimoTurno - s.admitidoHasta
-	if enCola < 0 {
-		enCola = 0
-	}
+	enCola := max(s.ultimoTurno-s.admitidoHasta, 0)
 
 	return ResumenSala{
 		EnCola:          enCola,

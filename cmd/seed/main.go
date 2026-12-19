@@ -5,7 +5,6 @@ import (
 	"flag"
 	"log"
 	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -23,8 +22,7 @@ type SectorSeed struct {
 
 func reiniciarEsquema(ctx context.Context, pool *pgxpool.Pool) {
 	log.Println("Reiniciando base de datos...")
-	sqlFile := filepath.Join("sql", "esquema.sql")
-	contenido, err := os.ReadFile(sqlFile)
+	contenido, err := os.ReadFile("sql/esquema.sql")
 	if err != nil {
 		log.Fatalf("Error al leer sql/esquema.sql: %v", err)
 	}

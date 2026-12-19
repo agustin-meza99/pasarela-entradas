@@ -42,15 +42,8 @@ type culqiCargoPayload struct {
 }
 
 type culqiCargoRespuesta struct {
-	Object  string `json:"object"`
-	ID      string `json:"id"`
-	Amount  int    `json:"amount"`
-	Outcome struct {
-		Type            string `json:"type"`
-		Code            string `json:"code"`
-		MerchantMessage string `json:"merchant_message"`
-		UserMessage     string `json:"user_message"`
-	} `json:"outcome"`
+	Object string `json:"object"`
+	ID     string `json:"id"`
 	Source struct {
 		LastFour string `json:"last_four"`
 		IIN      struct {
@@ -93,7 +86,7 @@ func (c *CulqiService) Cobrar(ctx context.Context, token string, monto float64, 
 	if err != nil {
 		return nil, fmt.Errorf("fallo de comunicación con pasarela Culqi: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	respBytes, err := io.ReadAll(resp.Body)
 	if err != nil {

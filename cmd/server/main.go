@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log"
+	"math"
 	"net/http"
 	"os"
 	"os/signal"
@@ -25,7 +26,8 @@ func main() {
 	if err != nil {
 		log.Fatalf("Error al parsear DATABASE_URL: %v", err)
 	}
-	poolCfg.MaxConns = int32(cfg.PoolMax)
+	poolMax := min(max(cfg.PoolMax, 1), math.MaxInt32)
+	poolCfg.MaxConns = int32(poolMax) // #nosec G115 -- acotado a [1, math.MaxInt32]
 	poolCfg.MinConns = 5
 	poolCfg.MaxConnIdleTime = 5 * time.Minute
 	poolCfg.MaxConnLifetime = 1 * time.Hour

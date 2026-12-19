@@ -26,14 +26,37 @@ const SECTORES: SectorTarifa[] = [
   { id: "s_norte", nombre: "TRIBUNA NORTE", tipo: "SIN NUMERAR", preventa: 80.0, full: 95.0, conadis: null, agotadoPreventa: false, agotadoFull: false, color: "#788882" },
 ];
 
+const renderPrecioConadis = (s: SectorTarifa) => {
+  if (!s.conadis) {
+    return <span className="text-gray-400 font-bold">----</span>;
+  }
+  if (s.agotadoConadis) {
+    return (
+      <span className="inline-block bg-[#D31411] text-white text-[9px] font-black px-3 py-1 rounded-sm uppercase tracking-wider shadow-xs">
+        AGOTADO
+      </span>
+    );
+  }
+  return (
+    <span className="font-bold text-xs text-gray-700">
+      S/ {s.conadis.toFixed(2)}
+    </span>
+  );
+};
+
 export default function App() {
   const [modalCompra, setModalCompra] = useState(false);
-  const [modalCulqi, setModalCulqi] = useState(false);
+  const [modalCulqi, setModalCulqi] = useState(() => window.location.hash.includes("comprar"));
   const [sectorSeleccionado, setSectorSeleccionado] = useState<string>("s_campo_a");
   const [enSala, setEnSala] = useState(false);
   const [ticketCola, setTicketCola] = useState<string | null>(null);
   const [posicionCola, setPosicionCola] = useState<number | null>(null);
-  const [paseCompra, setPaseCompra] = useState<string | null>(null);
+  const [paseCompra, setPaseCompra] = useState<string | null>(() => {
+    const hash = window.location.hash;
+    if (!hash.includes("comprar")) return null;
+    const match = /pase=([^&]+)/.exec(hash);
+    return match?.[1] ? decodeURIComponent(match[1]) : null;
+  });
   const [cargando, setCargando] = useState(false);
   const [mostrarSpotify, setMostrarSpotify] = useState(false);
 
@@ -156,36 +179,6 @@ export default function App() {
 
     return () => clearInterval(interval);
   }, [enSala, ticketCola]);
-
-  useEffect(() => {
-    // Si viene con pase en el hash (ej. #/comprar/1?pase=XYZ), abrir pasarela Culqi
-    const hash = window.location.hash;
-    if (hash.includes("comprar")) {
-      const match = /pase=([^&]+)/.exec(hash);
-      if (match?.[1]) {
-        setPaseCompra(decodeURIComponent(match[1]));
-      }
-      setModalCulqi(true);
-    }
-  }, []);
-
-  const renderPrecioConadis = (s: SectorTarifa) => {
-    if (!s.conadis) {
-      return <span className="text-gray-400 font-bold">----</span>;
-    }
-    if (s.agotadoConadis) {
-      return (
-        <span className="inline-block bg-[#D31411] text-white text-[9px] font-black px-3 py-1 rounded-sm uppercase tracking-wider shadow-xs">
-          AGOTADO
-        </span>
-      );
-    }
-    return (
-      <span className="font-bold text-xs text-gray-700">
-        S/ {s.conadis.toFixed(2)}
-      </span>
-    );
-  };
 
   const renderContenidoModalCompra = () => {
     if (cargando) {
@@ -542,6 +535,7 @@ export default function App() {
               className="reproductor w-full border-0 block"
               style={{ borderRadius: "16px", height: "152px" }}
               src="https://open.spotify.com/embed/artist/3vQ0GE3mI0dAaxIMYe5g7z?utm_source=generator&theme=0"
+              sandbox="allow-scripts allow-popups"
               allowFullScreen
               allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"
               loading="lazy"

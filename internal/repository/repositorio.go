@@ -102,9 +102,10 @@ func (r *Repositorio) ListarAsientos(ctx context.Context, eventoID int, cliente 
 }
 
 func (r *Repositorio) verificarLimite(ctx context.Context, tx pgx.Tx, cliente string) error {
-	var dummy int
 	// Lock consultivo para serializar peticiones concurrentes del mismo cliente
-	_ = tx.QueryRow(ctx, "SELECT pg_advisory_xact_lock(hashtext($1))", cliente).Scan(&dummy)
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtext($1))", cliente); err != nil {
+		return err
+	}
 
 	var cant int
 	query := `SELECT count(*) FROM asientos
@@ -120,12 +121,16 @@ func (r *Repositorio) verificarLimite(ctx context.Context, tx pgx.Tx, cliente st
 	return nil
 }
 
+func rollbackTx(ctx context.Context, tx pgx.Tx) {
+	_ = tx.Rollback(ctx)
+}
+
 func (r *Repositorio) Reservar(ctx context.Context, asientoID int, cliente string) (*time.Time, error) {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback(ctx)
+	defer rollbackTx(ctx, tx)
 
 	if err := r.verificarLimite(ctx, tx, cliente); err != nil {
 		return nil, err
@@ -135,84 +140,81 @@ func (r *Repositorio) Reservar(ctx context.Context, asientoID int, cliente strin
 
 	switch r.modoReserva {
 	case "directo":
-		var disponible bool
-		checkQuery := `SELECT (estado = 'libre' OR (estado = 'reservado' AND reservado_hasta < now()))
-		                 FROM asientos WHERE id = $1 FOR UPDATE`
-		err := tx.QueryRow(ctx, checkQuery, asientoID).Scan(&disponible)
-		if errors.Is(err, pgx.ErrNoRows) || !disponible {
-			return nil, domain.ErrAsientoNoDisponible
-		}
-		if err != nil {
-			return nil, err
-		}
-
-		updateQuery := `UPDATE asientos
-		                   SET estado = 'reservado',
-		                       reservado_por = $1,
-		                       reservado_hasta = now() + $2::interval
-		                 WHERE id = $3
-		             RETURNING reservado_hasta`
-		var hasta time.Time
-		err = tx.QueryRow(ctx, updateQuery, cliente, intervalo, asientoID).Scan(&hasta)
-		if err != nil {
-			return nil, err
-		}
-		if err := tx.Commit(ctx); err != nil {
-			return nil, err
-		}
-		return &hasta, nil
-
+		return r.reservarDirecto(ctx, tx, asientoID, cliente, intervalo)
 	case "inseguro":
-		var estado string
-		var resHasta *time.Time
-		err := tx.QueryRow(ctx, "SELECT estado, reservado_hasta FROM asientos WHERE id = $1", asientoID).Scan(&estado, &resHasta)
-		if err != nil {
-			return nil, domain.ErrAsientoNoDisponible
-		}
-		disponible := estado == "libre" || (estado == "reservado" && resHasta != nil && resHasta.Before(time.Now()))
-		if !disponible {
-			return nil, domain.ErrAsientoNoDisponible
-		}
-
-		time.Sleep(30 * time.Millisecond) // Simula ventana de carrera vulnerable
-
-		updateQuery := `UPDATE asientos
-		                   SET estado = 'reservado',
-		                       reservado_por = $1,
-		                       reservado_hasta = now() + $2::interval
-		                 WHERE id = $3
-		             RETURNING reservado_hasta`
-		var hasta time.Time
-		err = tx.QueryRow(ctx, updateQuery, cliente, intervalo, asientoID).Scan(&hasta)
-		if err != nil {
-			return nil, err
-		}
-		if err := tx.Commit(ctx); err != nil {
-			return nil, err
-		}
-		return &hasta, nil
-
+		return r.reservarInseguro(ctx, tx, asientoID, cliente, intervalo)
 	default: // "sala" (UPDATE Atómico Optimista)
-		updateQuery := `UPDATE asientos
-		                   SET estado = 'reservado',
-		                       reservado_por = $1,
-		                       reservado_hasta = now() + $2::interval
-		                 WHERE id = $3
-		                   AND (estado = 'libre' OR (estado = 'reservado' AND reservado_hasta < now()))
-		             RETURNING reservado_hasta`
-		var hasta time.Time
-		err := tx.QueryRow(ctx, updateQuery, cliente, intervalo, asientoID).Scan(&hasta)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, domain.ErrAsientoNoDisponible
-		}
-		if err != nil {
-			return nil, err
-		}
-		if err := tx.Commit(ctx); err != nil {
-			return nil, err
-		}
-		return &hasta, nil
+		return r.reservarOptimista(ctx, tx, asientoID, cliente, intervalo)
 	}
+}
+
+func (r *Repositorio) reservarDirecto(ctx context.Context, tx pgx.Tx, asientoID int, cliente, intervalo string) (*time.Time, error) {
+	var disponible bool
+	checkQuery := `SELECT (estado = 'libre' OR (estado = 'reservado' AND reservado_hasta < now()))
+	                 FROM asientos WHERE id = $1 FOR UPDATE`
+	err := tx.QueryRow(ctx, checkQuery, asientoID).Scan(&disponible)
+	if errors.Is(err, pgx.ErrNoRows) || !disponible {
+		return nil, domain.ErrAsientoNoDisponible
+	}
+	if err != nil {
+		return nil, err
+	}
+	return r.confirmarReservaTx(ctx, tx, asientoID, cliente, intervalo)
+}
+
+func (r *Repositorio) reservarInseguro(ctx context.Context, tx pgx.Tx, asientoID int, cliente, intervalo string) (*time.Time, error) {
+	var estado string
+	var resHasta *time.Time
+	err := tx.QueryRow(ctx, "SELECT estado, reservado_hasta FROM asientos WHERE id = $1", asientoID).Scan(&estado, &resHasta)
+	if err != nil {
+		return nil, domain.ErrAsientoNoDisponible
+	}
+	disponible := estado == "libre" || (estado == "reservado" && resHasta != nil && resHasta.Before(time.Now()))
+	if !disponible {
+		return nil, domain.ErrAsientoNoDisponible
+	}
+
+	time.Sleep(30 * time.Millisecond) // Simula ventana de carrera vulnerable
+	return r.confirmarReservaTx(ctx, tx, asientoID, cliente, intervalo)
+}
+
+func (r *Repositorio) reservarOptimista(ctx context.Context, tx pgx.Tx, asientoID int, cliente, intervalo string) (*time.Time, error) {
+	updateQuery := `UPDATE asientos
+	                   SET estado = 'reservado',
+	                       reservado_por = $1,
+	                       reservado_hasta = now() + $2::interval
+	                 WHERE id = $3
+	                   AND (estado = 'libre' OR (estado = 'reservado' AND reservado_hasta < now()))
+	             RETURNING reservado_hasta`
+	var hasta time.Time
+	err := tx.QueryRow(ctx, updateQuery, cliente, intervalo, asientoID).Scan(&hasta)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, domain.ErrAsientoNoDisponible
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return &hasta, nil
+}
+
+func (r *Repositorio) confirmarReservaTx(ctx context.Context, tx pgx.Tx, asientoID int, cliente, intervalo string) (*time.Time, error) {
+	updateQuery := `UPDATE asientos
+	                   SET estado = 'reservado',
+	                       reservado_por = $1,
+	                       reservado_hasta = now() + $2::interval
+	                 WHERE id = $3
+	             RETURNING reservado_hasta`
+	var hasta time.Time
+	if err := tx.QueryRow(ctx, updateQuery, cliente, intervalo, asientoID).Scan(&hasta); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return &hasta, nil
 }
 
 func (r *Repositorio) Liberar(ctx context.Context, asientoID int, cliente string) (bool, error) {
@@ -230,6 +232,18 @@ func (r *Repositorio) Liberar(ctx context.Context, asientoID int, cliente string
 	return tag.RowsAffected() > 0, nil
 }
 
+func validarReservaActiva(estado string, reservadoPor *string, resHasta *time.Time, cliente string) error {
+	if estado == "vendido" {
+		return errors.New("este asiento ya fue comprado")
+	}
+	pertenece := reservadoPor != nil && *reservadoPor == cliente
+	activo := estado == "reservado" && resHasta != nil && resHasta.After(time.Now())
+	if !pertenece || !activo {
+		return domain.ErrConflictoReserva
+	}
+	return nil
+}
+
 func (r *Repositorio) ObtenerInfoReserva(ctx context.Context, asientoID int, cliente string) (float64, string, error) {
 	query := `SELECT a.precio, e.nombre, a.reservado_por, a.estado, a.reservado_hasta
 	            FROM asientos a
@@ -245,13 +259,8 @@ func (r *Repositorio) ObtenerInfoReserva(ctx context.Context, asientoID int, cli
 	if err != nil {
 		return 0, "", domain.ErrAsientoNoDisponible
 	}
-	if estado == "vendido" {
-		return 0, "", errors.New("este asiento ya fue comprado")
-	}
-	pertenece := reservadoPor != nil && *reservadoPor == cliente
-	activo := estado == "reservado" && resHasta != nil && resHasta.After(time.Now())
-	if !pertenece || !activo {
-		return 0, "", domain.ErrConflictoReserva
+	if err := validarReservaActiva(estado, reservadoPor, resHasta, cliente); err != nil {
+		return 0, "", err
 	}
 	return precio, eventoNombre, nil
 }
@@ -261,7 +270,7 @@ func (r *Repositorio) PagarYConfirmar(ctx context.Context, asientoID int, client
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback(ctx)
+	defer rollbackTx(ctx, tx)
 
 	var precio float64
 	var reservadoPor *string
@@ -275,15 +284,8 @@ func (r *Repositorio) PagarYConfirmar(ctx context.Context, asientoID int, client
 		return nil, domain.ErrAsientoNoDisponible
 	}
 
-	if estado == "vendido" {
-		return nil, errors.New("este asiento ya fue comprado")
-	}
-
-	pertenece := reservadoPor != nil && *reservadoPor == cliente
-	activo := estado == "reservado" && resHasta != nil && resHasta.After(time.Now())
-
-	if !pertenece || !activo {
-		return nil, domain.ErrConflictoReserva
+	if err := validarReservaActiva(estado, reservadoPor, resHasta, cliente); err != nil {
+		return nil, err
 	}
 
 	_, err = tx.Exec(ctx, `UPDATE asientos
@@ -323,24 +325,33 @@ func (r *Repositorio) PagarYConfirmar(ctx context.Context, asientoID int, client
 	}, nil
 }
 
-func (r *Repositorio) ObtenerEntrada(ctx context.Context, codigo, email string) (*domain.DetalleEntrada, error) {
-	query := `SELECT o.codigo, o.comprador, o.email, o.monto, o.tarjeta_ultimos4,
-	                 o.creado_en, o.usado_en,
-	                 a.fila, a.numero, e.nombre, e.lugar, e.fecha
-	            FROM ordenes o
-	            JOIN asientos a ON a.id = o.asiento_id
-	            JOIN eventos e ON e.id = a.evento_id
-	           WHERE o.codigo = $1 AND o.email = $2`
+const selectDetalleEntrada = `SELECT o.codigo, o.comprador, o.email, o.monto, o.tarjeta_ultimos4,
+	       o.creado_en, o.usado_en,
+	       a.fila, a.numero, e.nombre, e.lugar, e.fecha
+	  FROM ordenes o
+	  JOIN asientos a ON a.id = o.asiento_id
+	  JOIN eventos e ON e.id = a.evento_id`
 
+func escanearDetalleEntrada(row pgx.Row) (*domain.DetalleEntrada, error) {
 	var d domain.DetalleEntrada
 	var fila string
 	var numero int
 
-	err := r.pool.QueryRow(ctx, query, codigo, email).Scan(
+	err := row.Scan(
 		&d.Codigo, &d.Comprador, &d.Email, &d.Monto, &d.TarjetaUltimos4,
 		&d.CompradoEn, &d.UsadoEn,
 		&fila, &numero, &d.Evento, &d.Lugar, &d.Fecha,
 	)
+	if err != nil {
+		return nil, err
+	}
+	d.Asiento = fmt.Sprintf("%s-%d", fila, numero)
+	return &d, nil
+}
+
+func (r *Repositorio) ObtenerEntrada(ctx context.Context, codigo, email string) (*domain.DetalleEntrada, error) {
+	query := selectDetalleEntrada + ` WHERE o.codigo = $1 AND o.email = $2`
+	d, err := escanearDetalleEntrada(r.pool.QueryRow(ctx, query, codigo, email))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -348,7 +359,6 @@ func (r *Repositorio) ObtenerEntrada(ctx context.Context, codigo, email string) 
 		return nil, err
 	}
 
-	d.Asiento = fmt.Sprintf("%s-%d", fila, numero)
 	if d.Monto >= 300 {
 		d.Zona = "VIP"
 	} else if d.Monto >= 200 {
@@ -357,7 +367,7 @@ func (r *Repositorio) ObtenerEntrada(ctx context.Context, codigo, email string) 
 		d.Zona = "General"
 	}
 
-	return &d, nil
+	return d, nil
 }
 
 func (r *Repositorio) MarcarEntradaUsada(ctx context.Context, codigo string) (string, *domain.DetalleEntrada, error) {
@@ -365,25 +375,10 @@ func (r *Repositorio) MarcarEntradaUsada(ctx context.Context, codigo string) (st
 	if err != nil {
 		return "", nil, err
 	}
-	defer tx.Rollback(ctx)
+	defer rollbackTx(ctx, tx)
 
-	query := `SELECT o.codigo, o.comprador, o.email, o.monto, o.tarjeta_ultimos4,
-	                 o.creado_en, o.usado_en,
-	                 a.fila, a.numero, e.nombre, e.lugar, e.fecha
-	            FROM ordenes o
-	            JOIN asientos a ON a.id = o.asiento_id
-	            JOIN eventos e ON e.id = a.evento_id
-	           WHERE o.codigo = $1 FOR UPDATE`
-
-	var d domain.DetalleEntrada
-	var fila string
-	var numero int
-
-	err = tx.QueryRow(ctx, query, codigo).Scan(
-		&d.Codigo, &d.Comprador, &d.Email, &d.Monto, &d.TarjetaUltimos4,
-		&d.CompradoEn, &d.UsadoEn,
-		&fila, &numero, &d.Evento, &d.Lugar, &d.Fecha,
-	)
+	query := selectDetalleEntrada + ` WHERE o.codigo = $1 FOR UPDATE`
+	d, err := escanearDetalleEntrada(tx.QueryRow(ctx, query, codigo))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "no_existe", nil, nil
 	}
@@ -391,10 +386,8 @@ func (r *Repositorio) MarcarEntradaUsada(ctx context.Context, codigo string) (st
 		return "", nil, err
 	}
 
-	d.Asiento = fmt.Sprintf("%s-%d", fila, numero)
-
 	if d.UsadoEn != nil {
-		return "repetida", &d, nil
+		return "repetida", d, nil
 	}
 
 	ahora := time.Now()
@@ -408,7 +401,7 @@ func (r *Repositorio) MarcarEntradaUsada(ctx context.Context, codigo string) (st
 	}
 
 	d.UsadoEn = &ahora
-	return "valida", &d, nil
+	return "valida", d, nil
 }
 
 func (r *Repositorio) ResumenAdmin(ctx context.Context) (*domain.ResumenReporte, error) {
