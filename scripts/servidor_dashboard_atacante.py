@@ -9,6 +9,7 @@ Permite:
 import http.server
 import json
 import os
+import ssl
 import subprocess
 import threading
 import time
@@ -332,5 +333,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
 if __name__ == "__main__":
     leer_metricas_k6()
     servidor = http.server.ThreadingHTTPServer(("0.0.0.0", PUERTO), Handler)
-    print(f"Dashboard Web del Atacante iniciado en el puerto {PUERTO}")
+    cert_path = os.environ.get("DASHBOARD_TLS_CERT", "certificados/certificado.pem")
+    key_path = os.environ.get("DASHBOARD_TLS_KEY", "certificados/clave.pem")
+    ctx_tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx_tls.minimum_version = ssl.TLSVersion.TLSv1_3
+    ctx_tls.load_cert_chain(certfile=cert_path, keyfile=key_path)
+    servidor.socket = ctx_tls.wrap_socket(servidor.socket, server_side=True)
+    print(f"Dashboard Web del Atacante iniciado con TLS 1.3 en el puerto {PUERTO}")
     servidor.serve_forever()

@@ -6,7 +6,7 @@ RUN apk add --no-cache openssl \
     && mkdir -p /etc/nginx/certs \
     && chown -R 101:101 /etc/nginx/certs
 
-COPY --chown=101:101 nginx/nginx.conf /etc/nginx/nginx.conf
+COPY --chmod=644 nginx/nginx.conf /etc/nginx/nginx.conf
 COPY --chmod=755 nginx/entrypoint.sh /usr/local/bin/nginx-entrypoint.sh
 
 USER 101
