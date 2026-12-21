@@ -1,0 +1,514 @@
+{
+  "info": {
+    "_postman_id": "a7f1c2e4-8b93-4e20-b6c1-202612200001",
+    "name": "Pasarela Entradas - QA & Seguridad (ISO 25010)",
+    "description": "Colección de pruebas dinámicas para agustin-meza99/pasarela-entradas: Happy Path, validaciones 4xx, autenticación/seguridad OWASP y cabeceras HTTP. Usa {{base_url}} para apuntar a local o al VPS de Vultr.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "base_url", "value": "https://ticketperu.duckdns.org" },
+    { "key": "admin_clave", "value": "REEMPLAZAR_CLAVE_ADMIN" },
+    { "key": "email_prueba", "value": "qa.unamad@ejemplo.com" },
+    { "key": "ticket", "value": "" },
+    { "key": "pase", "value": "" },
+    { "key": "asiento_id", "value": "1" },
+    { "key": "token_pago", "value": "" },
+    { "key": "codigo_orden", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "01. Happy Path (Flujo completo)",
+      "item": [
+        {
+          "name": "GET /api/config (y cabeceras de seguridad)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Contiene configuración esperada', () => {",
+                  "  const d = pm.response.json();",
+                  "  pm.expect(d).to.have.property('modo');",
+                  "  pm.expect(d).to.have.property('reserva_minutos');",
+                  "  pm.expect(d).to.have.property('max_entradas');",
+                  "});",
+                  "pm.test('Cabeceras de seguridad presentes (OWASP A05)', () => {",
+                  "  pm.expect(pm.response.headers.get('X-Content-Type-Options')).to.eql('nosniff');",
+                  "  pm.expect(pm.response.headers.get('X-Frame-Options')).to.eql('SAMEORIGIN');",
+                  "  pm.expect(pm.response.headers.get('Cache-Control')).to.include('no-store');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/api/config"
+          }
+        },
+        {
+          "name": "GET /api/salud",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Servicio saludable', () => {",
+                  "  const d = pm.response.json();",
+                  "  pm.expect(d.ok).to.eql(true);",
+                  "  pm.expect(d).to.have.property('sala');",
+                  "  pm.expect(d).to.have.property('metricas');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/api/salud"
+          }
+        },
+        {
+          "name": "POST /api/sala/entrar",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200 OK', () => pm.response.to.have.status(200));",
+                  "const d = pm.response.json();",
+                  "pm.test('Devuelve ticket de cola', () => pm.expect(d.ticket).to.be.a('string').and.not.empty);",
+                  "pm.collectionVariables.set('ticket', d.ticket);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/api/sala/entrar"
+          }
+        },
+        {
+          "name": "GET /api/sala/{{ticket}} (obtener pase HMAC)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200 OK', () => pm.response.to.have.status(200));",
+                  "const d = pm.response.json();",
+                  "pm.test('Estado válido (esperando o admitido)', () => {",
+                  "  pm.expect(['esperando', 'admitido']).to.include(d.estado);",
+                  "});",
+                  "if (d.pase) { pm.collectionVariables.set('pase', d.pase); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/api/sala/{{ticket}}"
+          }
+        },
+        {
+          "name": "GET /api/eventos/1/asientos (captura asiento libre)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200 OK', () => pm.response.to.have.status(200));",
+                  "const lista = pm.response.json();",
+                  "pm.test('Lista de asientos válida', () => pm.expect(lista).to.be.an('array').and.not.empty);",
+                  "const libre = lista.find(a => a.estado === 'libre');",
+                  "if (libre) { pm.collectionVariables.set('asiento_id', String(libre.id)); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "X-Pase", "value": "{{pase}}" }],
+            "url": "{{base_url}}/api/eventos/1/asientos"
+          }
+        },
+        {
+          "name": "POST /api/reservas (reserva atómica 201)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Reserva creada (201) y p95 < 300ms', () => {",
+                  "  pm.response.to.have.status(201);",
+                  "  pm.expect(pm.response.responseTime).to.be.below(300);",
+                  "});",
+                  "const d = pm.response.json();",
+                  "pm.test('Devuelve reservado_hasta', () => pm.expect(d).to.have.property('reservado_hasta'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Pase", "value": "{{pase}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"asiento_id\": {{asiento_id}}\n}"
+            },
+            "url": "{{base_url}}/api/reservas"
+          }
+        },
+        {
+          "name": "POST /simulador-pasarela/tokenizar",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Token generado (200)', () => pm.response.to.have.status(200));",
+                  "const d = pm.response.json();",
+                  "pm.test('No expone PAN completo (PCI-DSS)', () => {",
+                  "  pm.expect(d.token).to.match(/^tok_/);",
+                  "  pm.expect(d.tarjeta_ultimos4).to.eql('4242');",
+                  "  pm.expect(JSON.stringify(d)).to.not.include('4242424242424242');",
+                  "});",
+                  "pm.collectionVariables.set('token_pago', d.token);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"numero\": \"4242424242424242\",\n  \"vencimiento\": \"12/30\",\n  \"cvv\": \"123\",\n  \"titular\": \"QA UNAMAD\"\n}"
+            },
+            "url": "{{base_url}}/simulador-pasarela/tokenizar"
+          }
+        },
+        {
+          "name": "POST /api/pagos (confirmar orden)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Orden creada (201)', () => pm.response.to.have.status(201));",
+                  "const d = pm.response.json();",
+                  "pm.test('Código ORD-* emitido', () => pm.expect(d.codigo).to.match(/^ORD-/));",
+                  "pm.collectionVariables.set('codigo_orden', d.codigo);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Pase", "value": "{{pase}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"asiento_id\": {{asiento_id}},\n  \"comprador\": \"Estudiante QA UNAMAD\",\n  \"email\": \"{{email_prueba}}\",\n  \"token_pago\": \"{{token_pago}}\"\n}"
+            },
+            "url": "{{base_url}}/api/pagos"
+          }
+        },
+        {
+          "name": "GET /api/entradas/{{codigo_orden}} (ver entrada y QR)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200 OK', () => pm.response.to.have.status(200));",
+                  "const d = pm.response.json();",
+                  "pm.test('Incluye QR en base64', () => pm.expect(d.qr_svg).to.include('data:image/png;base64,'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/api/entradas/{{codigo_orden}}?email={{email_prueba}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "02. Validaciones 4xx y Payloads Inválidos",
+      "item": [
+        {
+          "name": "GET /api/eventos/abc (ID no numérico -> 400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('Rechaza ID inválido con 400', () => pm.response.to.have.status(400));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/api/eventos/abc"
+          }
+        },
+        {
+          "name": "POST /api/reservas asiento_id=0 (-> 422)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('Rechaza asiento_id <= 0 con 422', () => pm.response.to.have.status(422));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Pase", "value": "{{pase}}" }
+            ],
+            "body": { "mode": "raw", "raw": "{\"asiento_id\": 0}" },
+            "url": "{{base_url}}/api/reservas"
+          }
+        },
+        {
+          "name": "POST /api/pagos JSON malformado (-> 422)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('Rechaza JSON malformado con 422', () => pm.response.to.have.status(422));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Pase", "value": "{{pase}}" }
+            ],
+            "body": { "mode": "raw", "raw": "{json-invalido" },
+            "url": "{{base_url}}/api/pagos"
+          }
+        },
+        {
+          "name": "POST /api/pagos correo y token inválidos (-> 422)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('Rechaza payload inválido con 422', () => pm.response.to.have.status(422));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Pase", "value": "{{pase}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"asiento_id\": 1, \"comprador\": \"A\", \"email\": \"no-valido\", \"token_pago\": \"\"}"
+            },
+            "url": "{{base_url}}/api/pagos"
+          }
+        },
+        {
+          "name": "POST /simulador-pasarela/tokenizar Luhn inválido (-> 422)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('Rechaza tarjeta inválida con 422', () => pm.response.to.have.status(422));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"numero\": \"4242424242424243\", \"vencimiento\": \"12/30\", \"titular\": \"Invalida\"}"
+            },
+            "url": "{{base_url}}/simulador-pasarela/tokenizar"
+          }
+        },
+        {
+          "name": "GET /api/entradas sin correo (-> 400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('Exige correo con 400', () => pm.response.to.have.status(400));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/api/entradas/ORD-1A2B3C4D"
+          }
+        },
+        {
+          "name": "GET /api/entradas con correo ajeno (-> 404)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('Bloquea fuga de datos con 404', () => pm.response.to.have.status(404));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/api/entradas/{{codigo_orden}}?email=atacante@otro.com"
+          }
+        }
+      ]
+    },
+    {
+      "name": "03. Seguridad y Autenticación (OWASP A01/A02)",
+      "item": [
+        {
+          "name": "POST /api/reservas sin X-Pase (-> 403)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('Bloquea bypass de sala de espera con 403', () => pm.response.to.have.status(403));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"asiento_id\": 1}" },
+            "url": "{{base_url}}/api/reservas"
+          }
+        },
+        {
+          "name": "POST /api/reservas con X-Pase adulterado (-> 403)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('Rechaza firma HMAC adulterada con 403', () => pm.response.to.have.status(403));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Pase", "value": "ticketfalso.9999999999.00000000000000000000000000000000" }
+            ],
+            "body": { "mode": "raw", "raw": "{\"asiento_id\": 1}" },
+            "url": "{{base_url}}/api/reservas"
+          }
+        },
+        {
+          "name": "GET /api/admin/resumen sin X-Clave-Admin (-> 401)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('Exige autenticación admin (401)', () => pm.response.to.have.status(401));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/api/admin/resumen"
+          }
+        },
+        {
+          "name": "POST /api/metricas/reiniciar sin X-Clave-Admin (-> 401)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('Endpoint protegido tras Fase 3 (401)', () => pm.response.to.have.status(401));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/api/metricas/reiniciar"
+          }
+        },
+        {
+          "name": "GET /api/admin/resumen con X-Clave-Admin (-> 200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.test('Acceso admin autorizado (200)', () => pm.response.to.have.status(200));"]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "X-Clave-Admin", "value": "{{admin_clave}}" }],
+            "url": "{{base_url}}/api/admin/resumen"
+          }
+        },
+        {
+          "name": "POST /api/admin/validar con QR falsificado (-> estado falsa)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200 con estado falsa', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().estado).to.eql('falsa');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Clave-Admin", "value": "{{admin_clave}}" }
+            ],
+            "body": { "mode": "raw", "raw": "{\"contenido\": \"TIQUETERA|ORD-FAKE1234|0000000000000000\"}" },
+            "url": "{{base_url}}/api/admin/validar"
+          }
+        }
+      ]
+    }
+  ]
+}
