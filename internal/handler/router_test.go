@@ -94,11 +94,24 @@ func TestEndpointsInformativosYSala(t *testing.T) {
 		t.Fatalf("ticket desconocido status = %d, esperado 404", rec404.Code)
 	}
 
-	// POST /api/metricas/reiniciar
+	// POST /api/metricas/reiniciar sin clave -> 401; con clave -> 200
+	recResetNoAuth := httptest.NewRecorder()
+	router.ServeHTTP(recResetNoAuth, httptest.NewRequest(http.MethodPost, "/api/metricas/reiniciar", nil))
+	if recResetNoAuth.Code != http.StatusUnauthorized {
+		t.Fatalf("POST /api/metricas/reiniciar sin clave status = %d, esperado 401", recResetNoAuth.Code)
+	}
+
+	reqReset := httptest.NewRequest(http.MethodPost, "/api/metricas/reiniciar", nil)
+	reqReset.Header.Set("X-Clave-Admin", "clave-admin-test")
 	recReset := httptest.NewRecorder()
-	router.ServeHTTP(recReset, httptest.NewRequest(http.MethodPost, "/api/metricas/reiniciar", nil))
+	router.ServeHTTP(recReset, reqReset)
 	if recReset.Code != http.StatusOK {
 		t.Fatalf("POST /api/metricas/reiniciar status = %d, esperado 200", recReset.Code)
+	}
+
+	// Cabeceras de seguridad presentes en respuestas API
+	if rec.Header().Get("X-Content-Type-Options") != "nosniff" || rec.Header().Get("X-Frame-Options") != "SAMEORIGIN" || rec.Header().Get("Cache-Control") != "no-store" {
+		t.Errorf("cabeceras de seguridad faltantes: %+v", rec.Header())
 	}
 }
 
@@ -241,5 +254,21 @@ func TestMiddlewareAntibots429(t *testing.T) {
 	}
 	if recBloq.Header().Get("Retry-After") == "" {
 		t.Error("falta cabecera Retry-After en respuesta 429")
+	}
+
+	// X-Forwarded-For desde IP pública NO debe permitir bypass del rate limit
+	reqPub := httptest.NewRequest(http.MethodGet, "/api/config", nil)
+	reqPub.RemoteAddr = "198.51.100.7:54321"
+	reqPub.Header.Set("X-Forwarded-For", "203.0.113.99")
+	if got := extraerIPCliente(reqPub); got != "198.51.100.7" {
+		t.Fatalf("X-Forwarded-For desde IP pública no debe sobrescribir IP real, obtenido %q", got)
+	}
+
+	// X-Forwarded-For desde proxy local (loopback) SÍ se acepta si es IP válida
+	reqProxy := httptest.NewRequest(http.MethodGet, "/api/config", nil)
+	reqProxy.RemoteAddr = "127.0.0.1:54321"
+	reqProxy.Header.Set("X-Forwarded-For", "203.0.113.99, 10.0.0.1")
+	if got := extraerIPCliente(reqProxy); got != "203.0.113.99" {
+		t.Fatalf("X-Forwarded-For desde proxy local debió devolver 203.0.113.99, obtenido %q", got)
 	}
 }

@@ -47,6 +47,9 @@ func (r *Repositorio) ListarEventos(ctx context.Context) ([]domain.Evento, error
 		}
 		lista = append(lista, e)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	return lista, nil
 }
 
@@ -97,6 +100,9 @@ func (r *Repositorio) ListarAsientos(ctx context.Context, eventoID int, cliente 
 			a.ReservadoHasta = nil
 		}
 		lista = append(lista, a)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 	return lista, nil
 }
@@ -298,7 +304,9 @@ func (r *Repositorio) PagarYConfirmar(ctx context.Context, asientoID int, client
 	}
 
 	bytes := make([]byte, 4)
-	_, _ = rand.Read(bytes)
+	if _, err := rand.Read(bytes); err != nil {
+		return nil, fmt.Errorf("error generando código de orden: %w", err)
+	}
 	codigo := fmt.Sprintf("ORD-%s", strings.ToUpper(hex.EncodeToString(bytes)))
 
 	insertQuery := `INSERT INTO ordenes (codigo, asiento_id, comprador, email, monto, tarjeta_ultimos4, cargo_id)
@@ -327,7 +335,7 @@ func (r *Repositorio) PagarYConfirmar(ctx context.Context, asientoID int, client
 
 const selectDetalleEntrada = `SELECT o.codigo, o.comprador, o.email, o.monto, o.tarjeta_ultimos4,
 	       o.creado_en, o.usado_en,
-	       a.fila, a.numero, e.nombre, e.lugar, e.fecha
+	       a.fila, a.numero, a.zona, e.nombre, e.lugar, e.fecha
 	  FROM ordenes o
 	  JOIN asientos a ON a.id = o.asiento_id
 	  JOIN eventos e ON e.id = a.evento_id`
@@ -340,7 +348,7 @@ func escanearDetalleEntrada(row pgx.Row) (*domain.DetalleEntrada, error) {
 	err := row.Scan(
 		&d.Codigo, &d.Comprador, &d.Email, &d.Monto, &d.TarjetaUltimos4,
 		&d.CompradoEn, &d.UsadoEn,
-		&fila, &numero, &d.Evento, &d.Lugar, &d.Fecha,
+		&fila, &numero, &d.Zona, &d.Evento, &d.Lugar, &d.Fecha,
 	)
 	if err != nil {
 		return nil, err
@@ -359,12 +367,14 @@ func (r *Repositorio) ObtenerEntrada(ctx context.Context, codigo, email string) 
 		return nil, err
 	}
 
-	if d.Monto >= 300 {
-		d.Zona = "VIP"
-	} else if d.Monto >= 200 {
-		d.Zona = "Preferencial"
-	} else {
-		d.Zona = "General"
+	if d.Zona == "" {
+		if d.Monto >= 300 {
+			d.Zona = "VIP"
+		} else if d.Monto >= 200 {
+			d.Zona = "Preferencial"
+		} else {
+			d.Zona = "General"
+		}
 	}
 
 	return d, nil
@@ -445,6 +455,9 @@ func (r *Repositorio) ResumenAdmin(ctx context.Context) (*domain.ResumenReporte,
 		}
 		rep.Eventos = append(rep.Eventos, ev)
 	}
+	if err := rowsE.Err(); err != nil {
+		return nil, err
+	}
 
 	queryOrdenes := `SELECT o.codigo, e.nombre, a.fila, a.numero, o.comprador, o.monto, o.creado_en, o.usado_en
 	                   FROM ordenes o
@@ -466,6 +479,9 @@ func (r *Repositorio) ResumenAdmin(ctx context.Context) (*domain.ResumenReporte,
 		}
 		ord.Asiento = fmt.Sprintf("%s-%d", fila, num)
 		rep.UltimasOrdenes = append(rep.UltimasOrdenes, ord)
+	}
+	if err := rowsO.Err(); err != nil {
+		return nil, err
 	}
 
 	return &rep, nil

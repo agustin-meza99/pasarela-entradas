@@ -49,7 +49,6 @@ func (g *GestorPasarela) Cobrar(ctx context.Context, token string, monto float64
 }
 
 type TokenTarjeta struct {
-	Numero        string
 	Vencimiento   string
 	Titular       string
 	Marca         string
@@ -140,14 +139,15 @@ func (p *PasarelaSimulada) Tokenizar(numero, vencimiento, titular string) (map[s
 	}
 
 	b := make([]byte, 12)
-	_, _ = rand.Read(b)
+	if _, err := rand.Read(b); err != nil {
+		return nil, errors.New("error interno generando token de pago")
+	}
 	token := "tok_" + hex.EncodeToString(b)
 	ultimos4 := numLimpio[len(numLimpio)-4:]
 	marca := p.DetectarMarca(numLimpio)
 
 	p.mu.Lock()
 	p.tokens[token] = TokenTarjeta{
-		Numero:        numLimpio,
 		Vencimiento:   vencimiento,
 		Titular:       titular,
 		Marca:         marca,
@@ -187,7 +187,9 @@ func (p *PasarelaSimulada) Cobrar(ctx context.Context, token string, monto float
 	}
 
 	b := make([]byte, 10)
-	_, _ = rand.Read(b)
+	if _, err := rand.Read(b); err != nil {
+		return nil, errors.New("error interno generando identificador de cargo")
+	}
 	cargoID := "ch_" + hex.EncodeToString(b)
 
 	res := map[string]any{

@@ -117,7 +117,9 @@ func (s *SalaEspera) Entrar() (string, int64) {
 
 	s.ultimoTurno++
 	b := make([]byte, 9)
-	_, _ = rand.Read(b)
+	if _, err := rand.Read(b); err != nil {
+		b = []byte(fmt.Sprintf("%09d", s.ultimoTurno))
+	}
 	ticket := hex.EncodeToString(b)
 
 	ahora := time.Now().Unix()

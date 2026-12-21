@@ -72,11 +72,12 @@ func main() {
 	})
 
 	srv := &http.Server{
-		Addr:         ":" + cfg.Puerto,
-		Handler:      router,
-		ReadTimeout:  10 * time.Second,
-		WriteTimeout: 15 * time.Second,
-		IdleTimeout:  120 * time.Second,
+		Addr:              ":" + cfg.Puerto,
+		Handler:           router,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       120 * time.Second,
 	}
 
 	log.Printf("Servidor de alta concurrencia en Go iniciado en http://localhost:%s", cfg.Puerto)

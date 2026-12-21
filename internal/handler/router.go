@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -16,7 +18,11 @@ import (
 	"pasarela-entradas/internal/service"
 )
 
-const ErrCuerpoInvalido = "Cuerpo inválido"
+const (
+	ErrCuerpoInvalido   = "Cuerpo inválido"
+	ErrServidorInterno  = "Error interno del servidor"
+	maxBodyBytes        = 1 << 20 // 1 MiB máximo por petición JSON
+)
 
 var (
 	errSalaRequerida  = errors.New("debes pasar por la sala de espera")
@@ -97,15 +103,40 @@ func (h *RouterHandler) rutas() {
 	h.mux.Handle("/", h.fileServe)
 }
 
-func (h *RouterHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if h.cfg.Antibots && (strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/simulador-pasarela/")) {
-		ip := r.RemoteAddr
-		if colon := strings.LastIndex(ip, ":"); colon != -1 {
-			ip = ip[:colon]
-		}
+func aplicarCabecerasSeguridad(w http.ResponseWriter, r *http.Request) {
+	h := w.Header()
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("X-Frame-Options", "SAMEORIGIN")
+	h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
+	h.Set("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
+	if strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/simulador-pasarela/") {
+		h.Set("Cache-Control", "no-store")
+	}
+}
+
+func extraerIPCliente(r *http.Request) string {
+	ip := r.RemoteAddr
+	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+		ip = host
+	}
+	parsed := net.ParseIP(ip)
+	esProxyLocal := parsed != nil && (parsed.IsLoopback() || parsed.IsPrivate())
+	if esProxyLocal {
 		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-			ip = strings.TrimSpace(strings.Split(xff, ",")[0])
+			candidato := strings.TrimSpace(strings.Split(xff, ",")[0])
+			if net.ParseIP(candidato) != nil {
+				return candidato
+			}
 		}
+	}
+	return ip
+}
+
+func (h *RouterHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	aplicarCabecerasSeguridad(w, r)
+
+	if h.cfg.Antibots && (strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/simulador-pasarela/")) {
+		ip := extraerIPCliente(r)
 
 		permitido, espera := h.limiteIP.Permitir(ip)
 		if !permitido {
@@ -116,6 +147,11 @@ func (h *RouterHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	h.mux.ServeHTTP(w, r)
+}
+
+func (h *RouterHandler) responderErrorInterno(w http.ResponseWriter, contexto string, err error) {
+	log.Printf("[ERROR] %s: %v", contexto, err)
+	h.responderError(w, http.StatusInternalServerError, ErrServidorInterno)
 }
 
 func (h *RouterHandler) responderJSON(w http.ResponseWriter, status int, data any) {
@@ -131,6 +167,7 @@ func (h *RouterHandler) responderError(w http.ResponseWriter, status int, mensaj
 }
 
 func (h *RouterHandler) leerJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
 	if err := json.NewDecoder(r.Body).Decode(dst); err != nil {
 		h.responderError(w, http.StatusUnprocessableEntity, ErrCuerpoInvalido)
 		return false
@@ -226,7 +263,10 @@ func (h *RouterHandler) salud(w http.ResponseWriter, _ *http.Request) {
 	})
 }
 
-func (h *RouterHandler) reiniciarMetricas(w http.ResponseWriter, _ *http.Request) {
+func (h *RouterHandler) reiniciarMetricas(w http.ResponseWriter, r *http.Request) {
+	if !h.exigirAdmin(w, r) {
+		return
+	}
 	h.metricas.Reiniciar()
 	h.responderJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
@@ -254,7 +294,7 @@ func (h *RouterHandler) salaConsultar(w http.ResponseWriter, r *http.Request) {
 func (h *RouterHandler) listarEventos(w http.ResponseWriter, r *http.Request) {
 	eventos, err := h.repo.ListarEventos(r.Context())
 	if err != nil {
-		h.responderError(w, http.StatusInternalServerError, err.Error())
+		h.responderErrorInterno(w, "listarEventos", err)
 		return
 	}
 	h.responderJSON(w, http.StatusOK, eventos)
@@ -262,13 +302,13 @@ func (h *RouterHandler) listarEventos(w http.ResponseWriter, r *http.Request) {
 
 func (h *RouterHandler) obtenerEvento(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.Atoi(r.PathValue("id"))
-	if err != nil {
+	if err != nil || id <= 0 {
 		h.responderError(w, http.StatusBadRequest, "ID de evento inválido")
 		return
 	}
 	ev, err := h.repo.ObtenerEvento(r.Context(), id)
 	if err != nil {
-		h.responderError(w, http.StatusInternalServerError, err.Error())
+		h.responderErrorInterno(w, "obtenerEvento", err)
 		return
 	}
 	if ev == nil {
@@ -280,7 +320,7 @@ func (h *RouterHandler) obtenerEvento(w http.ResponseWriter, r *http.Request) {
 
 func (h *RouterHandler) listarAsientos(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.Atoi(r.PathValue("id"))
-	if err != nil {
+	if err != nil || id <= 0 {
 		h.responderError(w, http.StatusBadRequest, "ID de evento inválido")
 		return
 	}
@@ -292,7 +332,7 @@ func (h *RouterHandler) listarAsientos(w http.ResponseWriter, r *http.Request) {
 	}
 	asientos, err := h.repo.ListarAsientos(r.Context(), id, cliente)
 	if err != nil {
-		h.responderError(w, http.StatusInternalServerError, err.Error())
+		h.responderErrorInterno(w, "listarAsientos", err)
 		return
 	}
 	h.responderJSON(w, http.StatusOK, asientos)
@@ -310,6 +350,10 @@ func (h *RouterHandler) crearReserva(w http.ResponseWriter, r *http.Request) {
 	if !h.leerJSON(w, r, &req) {
 		return
 	}
+	if req.AsientoID <= 0 {
+		h.responderError(w, http.StatusUnprocessableEntity, "ID de asiento inválido")
+		return
+	}
 
 	hasta, err := h.repo.Reservar(r.Context(), req.AsientoID, cliente)
 	if errors.Is(err, domain.ErrLimiteAlcanzado) {
@@ -323,7 +367,7 @@ func (h *RouterHandler) crearReserva(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		h.responderError(w, http.StatusInternalServerError, err.Error())
+		h.responderErrorInterno(w, "crearReserva", err)
 		return
 	}
 
@@ -370,8 +414,8 @@ func (h *RouterHandler) pagar(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if len(req.Comprador) < 3 || !service.EmailRegex.MatchString(req.Email) {
-		h.responderError(w, http.StatusUnprocessableEntity, "Datos de comprador o correo inválidos")
+	if req.AsientoID <= 0 || strings.TrimSpace(req.TokenPago) == "" || len(strings.TrimSpace(req.Comprador)) < 3 || !service.EmailRegex.MatchString(req.Email) {
+		h.responderError(w, http.StatusUnprocessableEntity, "Datos de comprador, correo, asiento o token de pago inválidos")
 		return
 	}
 
@@ -434,7 +478,7 @@ func (h *RouterHandler) adminResumen(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := h.repo.ResumenAdmin(r.Context())
 	if err != nil {
-		h.responderError(w, http.StatusInternalServerError, err.Error())
+		h.responderErrorInterno(w, "adminResumen", err)
 		return
 	}
 	h.responderJSON(w, http.StatusOK, res)
@@ -461,7 +505,7 @@ func (h *RouterHandler) adminValidar(w http.ResponseWriter, r *http.Request) {
 
 	estado, entrada, err := h.repo.MarcarEntradaUsada(r.Context(), codigo)
 	if err != nil {
-		h.responderError(w, http.StatusInternalServerError, err.Error())
+		h.responderErrorInterno(w, "adminValidar", err)
 		return
 	}
 

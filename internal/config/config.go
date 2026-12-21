@@ -38,12 +38,14 @@ func Cargar() *Config {
 	secreto := getEnv("SECRETO", "")
 	if secreto == "" {
 		bytes := make([]byte, 32)
-		_, _ = rand.Read(bytes)
+		if _, err := rand.Read(bytes); err != nil {
+			panic("error generando entropía para SECRETO: " + err.Error())
+		}
 		secreto = hex.EncodeToString(bytes)
 	}
 
 	return &Config{
-		DatabaseURL:         getEnv("DATABASE_URL", "postgresql://postgres:postgres@localhost:5432/pasarela"),
+		DatabaseURL:         getEnv("DATABASE_URL", "postgresql://localhost:5432/pasarela"),
 		ModoReserva:         modo,
 		ReservaMinutos:      getEnvInt("RESERVA_MINUTOS", 5),
 		PaseMinutos:         getEnvInt("PASE_MINUTOS", 15),
@@ -58,8 +60,8 @@ func Cargar() *Config {
 		AdminClave:          getEnv("ADMIN_CLAVE", ""),
 		Secreto:             secreto,
 		Puerto:              getEnv("PUERTO", "8000"),
-		CulqiPublicKey:      getEnv("CULQI_PUBLIC_KEY", "pk_test_7vR4Aqi7NhT2kKNF"),
-		CulqiSecretKey:      getEnv("CULQI_SECRET_KEY", "sk_test_Y3d18LZ4e6rZ0eL9"),
+		CulqiPublicKey:      getEnv("CULQI_PUBLIC_KEY", ""),
+		CulqiSecretKey:      getEnv("CULQI_SECRET_KEY", ""),
 		ProveedorPago:       getEnv("PROVEEDOR_PAGO", "culqi"),
 	}
 }
