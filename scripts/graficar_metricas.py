@@ -10,7 +10,23 @@ import os
 from pathlib import Path
 
 
+DIRECTORIO_RESULTADOS = os.path.realpath("resultados")
+
+
+def _ruta_segura_en_resultados(ruta_usuario):
+    nombre = os.path.basename(ruta_usuario)
+    if not nombre or nombre in (".", ".."):
+        raise ValueError(f"Nombre de archivo inválido: {ruta_usuario}")
+    candidata = os.path.realpath(os.path.join(DIRECTORIO_RESULTADOS, nombre))
+    if not candidata.startswith(DIRECTORIO_RESULTADOS + os.sep):
+        raise ValueError(f"Ruta fuera del directorio permitido: {ruta_usuario}")
+    return candidata
+
+
 def generar_html(datos_json_ruta, salida_html):
+    ruta_json_segura = _ruta_segura_en_resultados(datos_json_ruta)
+    ruta_html_segura = _ruta_segura_en_resultados(salida_html)
+
     metricas = {
         "p50": 0.0,
         "p90": 0.0,
@@ -21,9 +37,9 @@ def generar_html(datos_json_ruta, salida_html):
         "sobreventa": 0,
     }
 
-    if os.path.exists(datos_json_ruta):
+    if os.path.exists(ruta_json_segura):
         try:
-            with open(datos_json_ruta, "r", encoding="utf-8") as f:
+            with open(ruta_json_segura, "r", encoding="utf-8") as f:
                 raw = json.load(f)
                 if "metrics" in raw:
                     m = raw["metrics"]
@@ -137,10 +153,10 @@ def generar_html(datos_json_ruta, salida_html):
 </body>
 </html>
 """
-    Path(salida_html).parent.mkdir(parents=True, exist_ok=True)
-    with open(salida_html, "w", encoding="utf-8") as f:
+    Path(DIRECTORIO_RESULTADOS).mkdir(parents=True, exist_ok=True)
+    with open(ruta_html_segura, "w", encoding="utf-8") as f:
         f.write(html)
-    print(f"Reporte HTML interactivo generado en: {salida_html}")
+    print(f"Reporte HTML interactivo generado en: {ruta_html_segura}")
 
 
 def main():

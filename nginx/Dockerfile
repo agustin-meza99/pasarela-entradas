@@ -1,18 +1,17 @@
-FROM nginx:alpine
+FROM nginxinc/nginx-unprivileged:alpine
 
-RUN apk add --no-cache openssl
+USER root
 
-# Crear certificados autofirmados con SAN para localhost e IPs
-RUN mkdir -p /etc/nginx/certs && \
-    openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
-    -keyout /etc/nginx/certs/clave.pem \
-    -out /etc/nginx/certs/certificado.pem \
-    -subj "/C=PE/ST=Madre de Dios/L=Puerto Maldonado/O=Tiquetera UNAMAD/CN=tiquetera.local" \
-    -addext "subjectAltName=DNS:localhost,DNS:tiquetera.local,IP:127.0.0.1,IP:10.0.2.2,IP:64.177.58.232"
+RUN apk add --no-cache openssl \
+    && mkdir -p /etc/nginx/certs \
+    && chown -R 101:101 /etc/nginx/certs
 
-COPY nginx/nginx.conf /etc/nginx/nginx.conf
+COPY --chown=101:101 nginx/nginx.conf /etc/nginx/nginx.conf
+COPY --chmod=755 nginx/entrypoint.sh /usr/local/bin/nginx-entrypoint.sh
 
-EXPOSE 80 443 8000 8443
+USER 101
 
+EXPOSE 8080 8443
+
+ENTRYPOINT ["/usr/local/bin/nginx-entrypoint.sh"]
 CMD ["nginx", "-g", "daemon off;"]
-

@@ -14,11 +14,25 @@ peticiones salen de la misma IP y el limitador las bloquearía.
 """
 import argparse
 import asyncio
+import re
 import time
+import urllib.parse
 import uuid
 from collections import Counter
 
 import httpx
+
+HOST_PERMITIDO_RE = re.compile(r"^[A-Za-z0-9.-]+$")
+
+
+def normalizar_base_url(url_cruda):
+    parsed = urllib.parse.urlparse(url_cruda.strip())
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise SystemExit(f"URL objetivo inválida: {url_cruda}")
+    if not HOST_PERMITIDO_RE.fullmatch(parsed.hostname):
+        raise SystemExit(f"Host objetivo inválido: {parsed.hostname}")
+    puerto = f":{parsed.port}" if parsed.port else ""
+    return f"{parsed.scheme}://{parsed.hostname}{puerto}"
 
 
 async def conseguir_pases(cliente, cantidad):
@@ -59,8 +73,9 @@ async def main():
     parser.add_argument("--clientes", type=int, default=300)
     args = parser.parse_args()
 
+    base_url = normalizar_base_url(args.url)
     limites = httpx.Limits(max_connections=args.clientes, max_keepalive_connections=args.clientes)
-    async with httpx.AsyncClient(base_url=args.url, timeout=60, limits=limites) as cliente:
+    async with httpx.AsyncClient(base_url=base_url, timeout=60, limits=limites) as cliente:
         cfg = (await cliente.get("/api/config")).json()
         asiento = await primer_asiento_libre(cliente)
 

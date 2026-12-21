@@ -5,14 +5,22 @@ WORKDIR /app
 RUN apk add --no-cache curl ca-certificates bash
 
 # Copiar e instalar k6 oficial
-COPY --from=grafana/k6:latest /usr/bin/k6 /usr/bin/k6
+COPY --from=grafana/k6:0.54.0 /usr/bin/k6 /usr/bin/k6
 
-# Dependencias Python
-RUN pip install --no-cache-dir httpx
+# Dependencias Python fijadas e instaladas únicamente desde binarios
+RUN pip install --no-cache-dir --only-binary :all: httpx==0.28.1
 
-COPY . /app
+# Copiar únicamente los directorios necesarios (evita incluir .env o artefactos sensibles)
+COPY pruebas /app/pruebas
+COPY scripts /app/scripts
+
+# Ejecutar como usuario sin privilegios
+RUN adduser -D -u 1000 appuser \
+    && mkdir -p /app/resultados \
+    && chown -R appuser:appuser /app
+
+USER appuser
 
 EXPOSE 5665
 
 CMD ["python3", "scripts/servidor_dashboard_atacante.py"]
-

@@ -36,30 +36,45 @@ Requisitos:
 """
 import argparse
 import json
+import os
+import re
 import ssl
 import statistics
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from pathlib import Path
 
-# El certificado del servidor HTTPS es autofirmado
-SIN_VERIFICAR = ssl.create_default_context()
-SIN_VERIFICAR.check_hostname = False
-SIN_VERIFICAR.verify_mode = ssl.CERT_NONE
+CTX_TLS = ssl.create_default_context()
+HOST_PERMITIDO_RE = re.compile(r"^[A-Za-z0-9.-]+$")
+DIRECTORIO_RESULTADOS = os.path.realpath("resultados")
 
 
-def pedir(url, cuerpo=None, metodo="GET", cabeceras=None, timeout=30):
+def normalizar_base_url(url_cruda):
+    parsed = urllib.parse.urlparse(url_cruda.strip())
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise SystemExit(f"URL objetivo inválida: {url_cruda}")
+    if not HOST_PERMITIDO_RE.fullmatch(parsed.hostname):
+        raise SystemExit(f"Host objetivo inválido: {parsed.hostname}")
+    puerto = f":{parsed.port}" if parsed.port else ""
+    return f"{parsed.scheme}://{parsed.hostname}{puerto}"
+
+
+def pedir(base, ruta, cuerpo=None, metodo="GET", cabeceras=None, timeout=30):
     """Devuelve (codigo, datos). No lanza excepción con los errores HTTP."""
+    if not ruta.startswith("/"):
+        raise ValueError("La ruta de la API debe iniciar con /")
+    url = base + ruta
     datos = json.dumps(cuerpo).encode() if cuerpo is not None else None
     peticion = urllib.request.Request(url, data=datos, method=metodo)
     peticion.add_header("Content-Type", "application/json")
     for nombre, valor in (cabeceras or {}).items():
         peticion.add_header(nombre, valor)
     try:
-        with urllib.request.urlopen(peticion, timeout=timeout, context=SIN_VERIFICAR) as r:
+        with urllib.request.urlopen(peticion, timeout=timeout, context=CTX_TLS) as r:
             return r.status, json.loads(r.read())
     except urllib.error.HTTPError as e:
         try:
@@ -81,13 +96,13 @@ def percentil(valores, p):
 
 def conseguir_pase(base):
     """Pasa un cliente por la sala de espera y devuelve su pase."""
-    codigo, r = pedir(f"{base}/api/sala/entrar", metodo="POST")
+    codigo, r = pedir(base, "/api/sala/entrar", metodo="POST")
     if codigo != 200:
         return None
     ticket = r["ticket"]
     limite = time.time() + 120
     while time.time() < limite:
-        codigo, r = pedir(f"{base}/api/sala/{ticket}")
+        codigo, r = pedir(base, f"/api/sala/{ticket}")
         if codigo == 200 and r["estado"] == "admitido":
             return r["pase"]
         time.sleep(0.4)
@@ -105,14 +120,14 @@ def main():
                         help="todos reservan la misma butaca (demuestra el trade-off)")
     parser.add_argument("--guardar", help="archivo donde dejar el resultado en JSON")
     args = parser.parse_args()
-    base = args.url.rstrip("/")
+    base = normalizar_base_url(args.url)
 
-    codigo, cfg = pedir(f"{base}/api/config")
+    codigo, cfg = pedir(base, "/api/config")
     if codigo != 200:
         raise SystemExit(f"No se pudo hablar con {base}: {cfg}")
     modo = cfg["modo"]
 
-    codigo, asientos = pedir(f"{base}/api/eventos/{args.evento}/asientos")
+    codigo, asientos = pedir(base, f"/api/eventos/{args.evento}/asientos")
     libres = [a["id"] for a in asientos if a["estado"] == "libre"]
     if args.mismo_asiento and libres:
         libres = [libres[0]] * args.clientes       # todos contra la misma butaca
@@ -173,7 +188,7 @@ def main():
         if a_la_vez:
             partida.wait()
         inicio = time.perf_counter()
-        codigo, _ = pedir(f"{base}/api/reservas", {"asiento_id": asiento_id}, "POST", cabeceras)
+        codigo, _ = pedir(base, "/api/reservas", {"asiento_id": asiento_id}, "POST", cabeceras)
         tardanza = (time.perf_counter() - inicio) * 1000
         with cerrojo:
             codigos[codigo] = codigos.get(codigo, 0) + 1
@@ -241,10 +256,16 @@ def main():
             "cumple_rnf02": cumple,
             "codigos": codigos,
         }
-        destino = Path(args.guardar)
-        destino.parent.mkdir(parents=True, exist_ok=True)
-        destino.write_text(json.dumps(resumen, indent=2, ensure_ascii=False), encoding="utf-8")
-        print(f"\n  Resultado guardado en {destino}")
+        nombre_archivo = os.path.basename(args.guardar)
+        if not nombre_archivo or nombre_archivo in (".", ".."):
+            raise SystemExit(f"Nombre de archivo de salida inválido: {args.guardar}")
+        ruta_segura = os.path.realpath(os.path.join(DIRECTORIO_RESULTADOS, nombre_archivo))
+        if not ruta_segura.startswith(DIRECTORIO_RESULTADOS + os.sep):
+            raise SystemExit(f"Ruta de salida fuera de resultados/: {args.guardar}")
+        Path(DIRECTORIO_RESULTADOS).mkdir(parents=True, exist_ok=True)
+        with open(ruta_segura, "w", encoding="utf-8") as f:
+            f.write(json.dumps(resumen, indent=2, ensure_ascii=False))
+        print(f"\n  Resultado guardado en {ruta_segura}")
 
 
 if __name__ == "__main__":

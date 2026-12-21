@@ -50,7 +50,7 @@ ulimit -n 65535
 
 echo ">>> 4. Instalando k6 oficial para Ubuntu 24.04 (Noble)..."
 install -m 0755 -d /etc/apt/keyrings
-curl -fsSL https://dl.k6.io/key.gpg | gpg --dearmor -o /etc/apt/keyrings/k6-archive-keyring.gpg
+curl --proto '=https' --tlsv1.2 -fsSL https://dl.k6.io/key.gpg | gpg --dearmor -o /etc/apt/keyrings/k6-archive-keyring.gpg
 chmod a+r /etc/apt/keyrings/k6-archive-keyring.gpg
 
 echo "deb [signed-by=/etc/apt/keyrings/k6-archive-keyring.gpg] https://dl.k6.io/deb stable main" \
@@ -61,23 +61,23 @@ apt-get install -y k6
 
 echo ">>> 5. Clonando repositorio del proyecto..."
 cd /root
-if [ -d "/root/pasarela-entradas" ]; then
+if [[ -d "/root/pasarela-entradas" ]]; then
     cd /root/pasarela-entradas
     git fetch origin
     git reset --hard origin/main
 else
-    git clone https://github.com/joseantoniohg26/pasarela-entradas.git
+    git clone https://github.com/agustin-meza99/pasarela-entradas.git
     cd /root/pasarela-entradas
 fi
 
 echo ">>> 6. Configurando entorno virtual Python con httpx..."
 python3 -m venv .venv
 source .venv/bin/activate
-pip install --upgrade pip
-pip install httpx
+pip install --only-binary :all: --upgrade pip
+pip install --only-binary :all: httpx==0.28.1
 
 # Instalar httpx a nivel global para el dashboard
-python3 -m pip install httpx --break-system-packages 2>/dev/null || true
+python3 -m pip install --only-binary :all: httpx==0.28.1 --break-system-packages 2>/dev/null || true
 
 echo ">>> 7. Configurando e iniciando el Dashboard Web del Atacante como servicio Systemd..."
 cat << 'EOF' > /etc/systemd/system/tiquetera-dashboard.service
@@ -101,5 +101,5 @@ systemctl daemon-reload
 systemctl enable --now tiquetera-dashboard
 
 echo "=========================================================================="
-echo ">>> Atacante / Generador de Carga listo con Dashboard en http://$(curl -s ifconfig.me):5665"
+echo ">>> Atacante / Generador de Carga listo en puerto 5665 (IP: $(curl --proto '=https' --tlsv1.2 -s https://ifconfig.me))"
 echo "=========================================================================="

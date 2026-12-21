@@ -55,7 +55,7 @@ def leer_metricas_k6():
             pass
 
 
-def ejecutar_comando_fondo(nombre, comando):
+def ejecutar_comando_fondo(nombre, comando_argv):
     global ESTADO
     ESTADO["ejecutando"] = True
     ESTADO["prueba_actual"] = nombre
@@ -65,9 +65,11 @@ def ejecutar_comando_fondo(nombre, comando):
     def run():
         global ESTADO
         try:
+            workdir = "/root/pasarela-entradas" if os.path.isdir("/root/pasarela-entradas") else os.getcwd()
             proc = subprocess.Popen(
-                comando,
-                shell=True,
+                comando_argv,
+                cwd=workdir,
+                shell=False,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
@@ -280,9 +282,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if parsed.path == "/api/objetivo":
             if "url" in params:
                 url_limpia = params["url"][0].strip().rstrip("/")
-                if not url_limpia.startswith("http://") and not url_limpia.startswith("https://"):
-                    url_limpia = "http://" + url_limpia
-                ESTADO["objetivo"] = url_limpia
+                if not url_limpia.startswith("https://") and not url_limpia.startswith("http://"):
+                    url_limpia = "https://" + url_limpia
+                parsed_obj = urllib.parse.urlparse(url_limpia)
+                if parsed_obj.scheme in ("https", "http") and parsed_obj.hostname:
+                    puerto_str = f":{parsed_obj.port}" if parsed_obj.port else ""
+                    ESTADO["objetivo"] = f"{parsed_obj.scheme}://{parsed_obj.hostname}{puerto_str}"
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.end_headers()
@@ -297,19 +302,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return
 
             tipo = params.get("tipo", ["sobreventa"])[0]
-            volumen = params.get("volumen", ["250000"])[0]
-            vus = params.get("vus", ["200"])[0]
+            volumen = str(max(1000, min(int(params.get("volumen", ["250000"])[0]), 500000)))
+            vus_int = max(1, min(int(params.get("vus", ["200"])[0]), 2000))
+            vus = str(vus_int)
             obj = ESTADO["objetivo"]
 
             comandos = {
-                "sobreventa": f"python3 pruebas/sobreventa.py --url {obj} --clientes {min(int(vus), 300)}",
-                "bots": f"python3 pruebas/bots.py --url {obj}",
-                "carga": f"k6 run -e BASE={obj} -e VUS={vus} pruebas/carga.js",
-                "latencia": f"python3 pruebas/latencia.py --url {obj} --clientes 100 --ritmo 50",
-                "masiva_custom": f"k6 run -e BASE={obj} -e VOLUMEN={volumen} -e VUS={vus} pruebas/carga_masiva_250k.js",
+                "sobreventa": ["python3", "pruebas/sobreventa.py", "--url", obj, "--clientes", str(min(vus_int, 300))],
+                "bots": ["python3", "pruebas/bots.py", "--url", obj],
+                "carga": ["k6", "run", "-e", f"BASE={obj}", "-e", f"VUS={vus}", "pruebas/carga.js"],
+                "latencia": ["python3", "pruebas/latencia.py", "--url", obj, "--clientes", "100", "--ritmo", "50"],
+                "masiva_custom": ["k6", "run", "-e", f"BASE={obj}", "-e", f"VOLUMEN={volumen}", "-e", f"VUS={vus}", "pruebas/carga_masiva_250k.js"],
             }
-            cmd = comandos.get(tipo, comandos["sobreventa"])
-            ejecutar_comando_fondo(f"{tipo} ({volumen} personas)", f"cd /root/pasarela-entradas && {cmd}")
+            cmd_argv = comandos.get(tipo, comandos["sobreventa"])
+            ejecutar_comando_fondo(f"{tipo} ({volumen} personas)", cmd_argv)
 
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
@@ -326,5 +332,5 @@ class Handler(http.server.BaseHTTPRequestHandler):
 if __name__ == "__main__":
     leer_metricas_k6()
     servidor = http.server.ThreadingHTTPServer(("0.0.0.0", PUERTO), Handler)
-    print(f"Dashboard Web del Atacante iniciado en http://0.0.0.0:{PUERTO}")
+    print(f"Dashboard Web del Atacante iniciado en el puerto {PUERTO}")
     servidor.serve_forever()

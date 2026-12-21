@@ -23,7 +23,7 @@ ufw --force enable
 
 echo ">>> 3. Instalando Docker oficial para Ubuntu 24.04 (Noble)..."
 install -m 0755 -d /etc/apt/keyrings
-curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+curl --proto '=https' --tlsv1.2 -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
 chmod a+r /etc/apt/keyrings/docker.asc
 
 echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu noble stable" \
@@ -36,18 +36,25 @@ systemctl enable --now docker
 
 echo ">>> 4. Clonando repositorio del proyecto..."
 cd /root
-if [ -d "/root/pasarela-entradas" ]; then
+if [[ -d "/root/pasarela-entradas" ]]; then
     cd /root/pasarela-entradas
     git fetch origin
     git reset --hard origin/main
 else
-    git clone https://github.com/joseantoniohg26/pasarela-entradas.git
+    git clone https://github.com/agustin-meza99/pasarela-entradas.git
     cd /root/pasarela-entradas
 fi
 
 echo ">>> 5. Configurando variables de entorno de produccion (.env)..."
-cat << 'EOF' > .env
-DATABASE_URL=postgresql://postgres:postgres@db:5432/pasarela?sslmode=disable
+if [[ ! -f .env ]]; then
+    PG_PASS="$(openssl rand -hex 16)"
+    ADM_PASS="$(openssl rand -hex 16)"
+    HMAC_SECRET="$(openssl rand -hex 32)"
+    cat << EOF > .env
+POSTGRES_USER=postgres
+POSTGRES_PASSWORD=${PG_PASS}
+POSTGRES_DB=pasarela
+DATABASE_URL=postgresql://postgres:${PG_PASS}@db:5432/pasarela?sslmode=disable
 MODO_RESERVA=sala
 RESERVA_MINUTOS=5
 PASE_MINUTOS=15
@@ -59,17 +66,20 @@ VENTANA_SEGUNDOS=10
 POOL_MAX=50
 POOL_TIMEOUT=5.0
 PAGO_LATENCIA_MS=200
-ADMIN_CLAVE=admin123
-SECRETO=f822e881_super_secret_jwt_key_teleticket_2026_prod
+ADMIN_CLAVE=${ADM_PASS}
+SECRETO=${HMAC_SECRET}
 PUERTO=8000
-CULQI_LLAVE_PUBLICA=pk_live_cqeIUMjPyHVgpBcx
-CULQI_LLAVE_PRIVADA=sk_test_Y3d18LZ4e6rZ0eL9
+PROVEEDOR_PAGO=culqi
+CULQI_PUBLIC_KEY=${CULQI_PUBLIC_KEY:-}
+CULQI_SECRET_KEY=${CULQI_SECRET_KEY:-}
 EOF
+    chmod 600 .env
+fi
 
 echo ">>> 6. Desplegando Postgres y Backend Go con Docker Compose..."
 docker compose down -v 2>/dev/null || true
 docker compose up -d --build
 
 echo "=========================================================================="
-echo ">>> Servidor Tiquetera desplegado con exito en http://$(curl -s ifconfig.me):8000"
+echo ">>> Servidor Tiquetera desplegado con exito en https://$(curl --proto '=https' --tlsv1.2 -s https://ifconfig.me)"
 echo "=========================================================================="

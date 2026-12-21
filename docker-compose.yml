@@ -6,9 +6,9 @@ services:
     container_name: tiquetera_nginx
     restart: unless-stopped
     ports:
-      - "80:80"
-      - "443:443"
-      - "8000:8000"
+      - "80:8080"
+      - "443:8443"
+      - "8000:8080"
       - "8443:8443"
     depends_on:
       - app
@@ -24,23 +24,23 @@ services:
     env_file:
       - .env
     environment:
-      - DATABASE_URL=postgresql://postgres:postgres@db:5432/pasarela?sslmode=disable
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:?Definir POSTGRES_PASSWORD en .env}@db:5432/${POSTGRES_DB:-pasarela}?sslmode=disable
       - MODO_RESERVA=${MODO_RESERVA:-sala}
       - RESERVA_MINUTOS=${RESERVA_MINUTOS:-5}
       - PASE_MINUTOS=${PASE_MINUTOS:-15}
       - MAX_ENTRADAS_POR_CLIENTE=${MAX_ENTRADAS_POR_CLIENTE:-6}
       - SALA_ADMITIDOS_POR_SEG=${SALA_ADMITIDOS_POR_SEG:-50}
-      - ANTIBOTS=${ANTIBOTS:-0}
+      - ANTIBOTS=${ANTIBOTS:-1}
       - LIMITE_PETICIONES=${LIMITE_PETICIONES:-60}
       - VENTANA_SEGUNDOS=${VENTANA_SEGUNDOS:-10}
       - POOL_MAX=${POOL_MAX:-50}
       - POOL_TIMEOUT=${POOL_TIMEOUT:-5.0}
       - PAGO_LATENCIA_MS=${PAGO_LATENCIA_MS:-200}
-      - ADMIN_CLAVE=${ADMIN_CLAVE:-admin123}
-      - SECRETO=${SECRETO:-tu_clave_secreta_de_produccion_super_larga}
+      - ADMIN_CLAVE=${ADMIN_CLAVE:?Definir ADMIN_CLAVE en .env}
+      - SECRETO=${SECRETO:?Definir SECRETO en .env}
       - PUERTO=8000
-      - CULQI_PUBLIC_KEY=${CULQI_PUBLIC_KEY:-pk_test_7vR4Aqi7NhT2kKNF}
-      - CULQI_SECRET_KEY=${CULQI_SECRET_KEY:-sk_test_Y3d18LZ4e6rZ0eL9}
+      - CULQI_PUBLIC_KEY=${CULQI_PUBLIC_KEY:-}
+      - CULQI_SECRET_KEY=${CULQI_SECRET_KEY:-}
       - PROVEEDOR_PAGO=${PROVEEDOR_PAGO:-culqi}
     depends_on:
       db:
@@ -51,20 +51,19 @@ services:
     container_name: tiquetera_db
     restart: unless-stopped
     environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
-      POSTGRES_DB: pasarela
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Definir POSTGRES_PASSWORD en .env}
+      POSTGRES_DB: ${POSTGRES_DB:-pasarela}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./sql/esquema.sql:/docker-entrypoint-initdb.d/init.sql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d pasarela"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-pasarela}"]
       interval: 3s
       timeout: 3s
       retries: 5
 
 volumes:
   pgdata:
-

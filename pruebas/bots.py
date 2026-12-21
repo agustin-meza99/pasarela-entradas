@@ -18,26 +18,40 @@ Requisitos:
 """
 import argparse
 import json
+import re
 import ssl
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 
-SIN_VERIFICAR = ssl.create_default_context()
-SIN_VERIFICAR.check_hostname = False
-SIN_VERIFICAR.verify_mode = ssl.CERT_NONE
+CTX_TLS = ssl.create_default_context()
+HOST_PERMITIDO_RE = re.compile(r"^[A-Za-z0-9.-]+$")
 
 
-def pedir(url, cuerpo=None, metodo="GET", cabeceras=None, timeout=30):
+def normalizar_base_url(url_cruda):
+    parsed = urllib.parse.urlparse(url_cruda.strip())
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise SystemExit(f"URL objetivo inválida: {url_cruda}")
+    if not HOST_PERMITIDO_RE.fullmatch(parsed.hostname):
+        raise SystemExit(f"Host objetivo inválido: {parsed.hostname}")
+    puerto = f":{parsed.port}" if parsed.port else ""
+    return f"{parsed.scheme}://{parsed.hostname}{puerto}"
+
+
+def pedir(base, ruta, cuerpo=None, metodo="GET", cabeceras=None, timeout=30):
+    if not ruta.startswith("/"):
+        raise ValueError("La ruta de la API debe iniciar con /")
+    url = base + ruta
     datos = json.dumps(cuerpo).encode() if cuerpo is not None else None
     peticion = urllib.request.Request(url, data=datos, method=metodo)
     peticion.add_header("Content-Type", "application/json")
     for nombre, valor in (cabeceras or {}).items():
         peticion.add_header(nombre, valor)
     try:
-        with urllib.request.urlopen(peticion, timeout=timeout, context=SIN_VERIFICAR) as r:
+        with urllib.request.urlopen(peticion, timeout=timeout, context=CTX_TLS) as r:
             return r.status, json.loads(r.read())
     except urllib.error.HTTPError as e:
         try:
@@ -49,13 +63,13 @@ def pedir(url, cuerpo=None, metodo="GET", cabeceras=None, timeout=30):
 
 
 def conseguir_pase(base):
-    codigo, r = pedir(f"{base}/api/sala/entrar", metodo="POST")
+    codigo, r = pedir(base, "/api/sala/entrar", metodo="POST")
     if codigo != 200:
         return None
     ticket = r["ticket"]
     limite = time.time() + 60
     while time.time() < limite:
-        codigo, r = pedir(f"{base}/api/sala/{ticket}")
+        codigo, r = pedir(base, f"/api/sala/{ticket}")
         if codigo == 200 and r["estado"] == "admitido":
             return r["pase"]
         time.sleep(0.4)
@@ -78,12 +92,12 @@ def prueba_tope_de_entradas(base, max_entradas):
         return None
     cabeceras = {"X-Pase": pase}
 
-    codigo, asientos = pedir(f"{base}/api/eventos/1/asientos", cabeceras=cabeceras)
+    codigo, asientos = pedir(base, "/api/eventos/1/asientos", cabeceras=cabeceras)
     libres = [a["id"] for a in asientos if a["estado"] == "libre"][: max_entradas + 6]
 
     conseguidas, rechazadas = 0, 0
     for asiento_id in libres:
-        codigo, _ = pedir(f"{base}/api/reservas", {"asiento_id": asiento_id}, "POST", cabeceras)
+        codigo, _ = pedir(base, "/api/reservas", {"asiento_id": asiento_id}, "POST", cabeceras)
         if codigo == 201:
             conseguidas += 1
         elif codigo == 429:
@@ -91,7 +105,7 @@ def prueba_tope_de_entradas(base, max_entradas):
 
     # Se liberan las butacas para no dejar el aforo tomado
     for asiento_id in libres[:conseguidas]:
-        pedir(f"{base}/api/reservas/{asiento_id}", metodo="DELETE", cabeceras=cabeceras)
+        pedir(base, f"/api/reservas/{asiento_id}", metodo="DELETE", cabeceras=cabeceras)
 
     print(f"  Intentos:              {len(libres)}")
     print(f"  Reservas conseguidas:  {conseguidas}")
@@ -104,7 +118,7 @@ def prueba_tope_de_entradas(base, max_entradas):
 
 def prueba_sin_pase(base):
     titulo("3. Reservar sin pasar por la sala de espera")
-    codigo, r = pedir(f"{base}/api/reservas", {"asiento_id": 1}, "POST")
+    codigo, r = pedir(base, "/api/reservas", {"asiento_id": 1}, "POST")
     print(f"  POST /api/reservas sin cabecera X-Pase -> {codigo} {r.get('detail')}")
     cumple = codigo == 403
     print(f"  RESULTADO: {'CUMPLE' if cumple else 'NO CUMPLE'} (se espera 403)")
@@ -119,7 +133,7 @@ def prueba_pase_falso(base):
     ]
     resultados = []
     for descripcion, pase in inventados:
-        codigo, r = pedir(f"{base}/api/reservas", {"asiento_id": 1}, "POST", {"X-Pase": pase})
+        codigo, r = pedir(base, "/api/reservas", {"asiento_id": 1}, "POST", {"X-Pase": pase})
         print(f"  {descripcion:16} -> {codigo} {r.get('detail')}")
         resultados.append(codigo == 403)
     cumple = all(resultados)
@@ -141,7 +155,7 @@ def prueba_rafaga(base, peticiones, limite, ventana, hilos=50):
                 if indice[0] >= len(pendientes):
                     return
                 indice[0] += 1
-            codigo, _ = pedir(f"{base}/api/eventos")
+            codigo, _ = pedir(base, "/api/eventos")
             with cerrojo:
                 codigos[codigo] = codigos.get(codigo, 0) + 1
 
@@ -191,13 +205,13 @@ def main():
     parser.add_argument("--limite", type=int, default=60, help="LIMITE_PETICIONES del .env")
     parser.add_argument("--ventana", type=int, default=10, help="VENTANA_SEGUNDOS del .env")
     args = parser.parse_args()
-    base = args.url.rstrip("/")
+    base = normalizar_base_url(args.url)
 
-    codigo, cfg = pedir(f"{base}/api/config")
+    codigo, cfg = pedir(base, "/api/config")
     if codigo != 200:
         raise SystemExit(f"No se pudo hablar con {base}: {cfg}")
 
-    codigo, salud = pedir(f"{base}/api/salud")
+    codigo, salud = pedir(base, "/api/salud")
     print("=" * 64)
     print("PRUEBA RNF-05 · Bloqueo de bots")
     print("=" * 64)
