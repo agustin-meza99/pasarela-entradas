@@ -23,7 +23,21 @@ declare global {
   }
 }
 
-const CULQI_PUBLIC_KEY = "pk_test_7vR4Aqi7NhT2kKNF";
+const CODIGO_ORDEN_REGEX = /^ORD-[A-Za-z0-9-]+$/;
+const QR_DATA_URI_REGEX = /data:image\/png;base64,[A-Za-z0-9+/=]+/;
+
+const validarCodigoOrden = (valor: unknown): string | null => {
+  if (typeof valor !== "string" || !CODIGO_ORDEN_REGEX.test(valor)) {
+    return null;
+  }
+  return valor;
+};
+
+const extraerDataUriQR = (raw?: string): string | null => {
+  if (!raw) return null;
+  const match = QR_DATA_URI_REGEX.exec(raw);
+  return match ? match[0] : null;
+};
 
 const getClaseAsiento = (esMio: boolean, ocupado: boolean) => {
   if (esMio) {
@@ -54,6 +68,24 @@ export default function CheckoutCulqiModal({
   const [procesandoPago, setProcesandoPago] = useState(false);
   const [mensajeError, setMensajeError] = useState<string | null>(null);
   const [entradaEmitida, setEntradaEmitida] = useState<EntradaGenerada | null>(null);
+  const [culqiPublicKey, setCulqiPublicKey] = useState<string>("");
+
+  useEffect(() => {
+    let activo = true;
+    fetch("/api/config")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((cfg) => {
+        if (activo && cfg && typeof cfg.culqi_public_key === "string") {
+          setCulqiPublicKey(cfg.culqi_public_key);
+        }
+      })
+      .catch(() => {
+        // Fallback silencioso al simulador si /api/config no devuelve llave pública
+      });
+    return () => {
+      activo = false;
+    };
+  }, []);
 
   // Formulario de tarjeta Culqi
   const [form, setForm] = useState({
@@ -167,26 +199,31 @@ export default function CheckoutCulqiModal({
       }
 
       const orden = await pagoRes.json();
+      const codigoSeguro = validarCodigoOrden(orden?.codigo);
 
-      const entradaRes = await fetch(`/api/entradas/${orden.codigo}?email=${encodeURIComponent(compradorEmail)}`);
-      if (entradaRes.ok) {
-        const ticket = await entradaRes.json();
-        setEntradaEmitida(ticket);
-      } else {
-        setEntradaEmitida({
-          codigo: orden.codigo,
-          evento: "PAULO LONDRA · NEXT ROUNDS TOUR 2026",
-          lugar: "Estadio Nacional · Lima",
-          fecha: "2026-08-29",
-          zona: "CAMPO A",
-          asiento: reserva ? reserva.etiqueta : "ASIENTO",
-          comprador: compradorNom,
-          monto: orden.monto,
-          tarjeta_ultimos4: orden.tarjeta ? orden.tarjeta.slice(-4) : "----",
-          qr: `<svg viewBox="0 0 100 100"><rect width="100" height="100" fill="#000"/></svg>`,
-          qr_texto: `ENTRADA-${orden.codigo}`,
-        });
+      if (codigoSeguro) {
+        const params = new URLSearchParams({ email: compradorEmail });
+        const entradaRes = await fetch(`/api/entradas/${encodeURIComponent(codigoSeguro)}?${params.toString()}`);
+        if (entradaRes.ok) {
+          const ticket = await entradaRes.json();
+          setEntradaEmitida(ticket);
+          setReserva(null);
+          return;
+        }
       }
+
+      setEntradaEmitida({
+        codigo: codigoSeguro ?? "ORD-CONFIRMADA",
+        evento: "PAULO LONDRA · NEXT ROUNDS TOUR 2026",
+        lugar: "Estadio Nacional · Lima",
+        fecha: "2026-08-29",
+        zona: "CAMPO A",
+        asiento: reserva ? reserva.etiqueta : "ASIENTO",
+        comprador: compradorNom,
+        monto: orden.monto,
+        tarjeta_ultimos4: orden.tarjeta ? orden.tarjeta.slice(-4) : "----",
+        qr_texto: `ENTRADA-${codigoSeguro ?? "CONFIRMADA"}`,
+      });
 
       setReserva(null);
     } catch (err: unknown) {
@@ -221,7 +258,11 @@ export default function CheckoutCulqiModal({
       setMensajeError("Cargando script de Culqi, espera un instante...");
       return;
     }
-    window.Culqi.publicKey = CULQI_PUBLIC_KEY;
+    if (!culqiPublicKey) {
+      setMensajeError("Pasarela Culqi sin llave pública configurada; usa el formulario directo.");
+      return;
+    }
+    window.Culqi.publicKey = culqiPublicKey;
     window.Culqi.settings({
       title: "PAULO LONDRA 2026",
       currency: "PEN",
@@ -298,34 +339,36 @@ export default function CheckoutCulqiModal({
       let tokenPago = "";
 
       // Paso 1: Tokenización directa con Culqi API v2 (ISO 25010 - PCI-DSS)
-      try {
-        const partesVence = form.vencimiento.split("/");
-        const mes = Number.parseInt(partesVence[0]?.trim() || "0", 10);
-        let anio = Number.parseInt(partesVence[1]?.trim() || "0", 10);
-        if (anio < 100) anio = 2000 + anio;
-        const numLimpio = form.numero.replace(/\s+/g, "");
+      if (culqiPublicKey) {
+        try {
+          const partesVence = form.vencimiento.split("/");
+          const mes = Number.parseInt(partesVence[0]?.trim() || "0", 10);
+          let anio = Number.parseInt(partesVence[1]?.trim() || "0", 10);
+          if (anio < 100) anio = 2000 + anio;
+          const numLimpio = form.numero.replace(/\s+/g, "");
 
-        const culqiTokenRes = await fetch("https://api.culqi.com/v2/tokens", {
-          method: "POST",
-          headers: {
-            "Authorization": "Bearer pk_test_7vR4Aqi7NhT2kKNF",
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            card_number: numLimpio,
-            cvv: form.cvv.trim(),
-            expiration_month: mes,
-            expiration_year: anio,
-            email: form.email.trim(),
-          }),
-        });
+          const culqiTokenRes = await fetch("https://api.culqi.com/v2/tokens", {
+            method: "POST",
+            headers: {
+              "Authorization": `Bearer ${culqiPublicKey}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              card_number: numLimpio,
+              cvv: form.cvv.trim(),
+              expiration_month: mes,
+              expiration_year: anio,
+              email: form.email.trim(),
+            }),
+          });
 
-        const culqiJson = await culqiTokenRes.json();
-        if (culqiTokenRes.ok && culqiJson.id) {
-          tokenPago = culqiJson.id;
+          const culqiJson = await culqiTokenRes.json();
+          if (culqiTokenRes.ok && culqiJson.id) {
+            tokenPago = culqiJson.id;
+          }
+        } catch {
+          // Fallback al simulador si no hay conexión a internet
         }
-      } catch {
-        // Fallback al simulador si no hay conexión a internet
       }
 
       // Si Culqi directo no devolvió token, recurrir al simulador local
@@ -372,27 +415,32 @@ export default function CheckoutCulqiModal({
       }
 
       const orden = await pagoRes.json();
+      const codigoSeguro = validarCodigoOrden(orden?.codigo);
 
       // Paso 3: Consultar Entrada Emitida con QR Oficial
-      const entradaRes = await fetch(`/api/entradas/${orden.codigo}?email=${encodeURIComponent(form.email)}`);
-      if (entradaRes.ok) {
-        const ticket = await entradaRes.json();
-        setEntradaEmitida(ticket);
-      } else {
-        setEntradaEmitida({
-          codigo: orden.codigo,
-          evento: "PAULO LONDRA · NEXT ROUNDS TOUR 2026",
-          lugar: "Estadio Nacional · Lima",
-          fecha: "2026-08-29",
-          zona: "CAMPO A",
-          asiento: reserva.etiqueta,
-          comprador: form.comprador,
-          monto: orden.monto,
-          tarjeta_ultimos4: orden.tarjeta.slice(-4),
-          qr: `<svg viewBox="0 0 100 100"><rect width="100" height="100" fill="#000"/></svg>`,
-          qr_texto: `ENTRADA-${orden.codigo}`,
-        });
+      if (codigoSeguro) {
+        const params = new URLSearchParams({ email: form.email });
+        const entradaRes = await fetch(`/api/entradas/${encodeURIComponent(codigoSeguro)}?${params.toString()}`);
+        if (entradaRes.ok) {
+          const ticket = await entradaRes.json();
+          setEntradaEmitida(ticket);
+          setReserva(null);
+          return;
+        }
       }
+
+      setEntradaEmitida({
+        codigo: codigoSeguro ?? "ORD-CONFIRMADA",
+        evento: "PAULO LONDRA · NEXT ROUNDS TOUR 2026",
+        lugar: "Estadio Nacional · Lima",
+        fecha: "2026-08-29",
+        zona: "CAMPO A",
+        asiento: reserva.etiqueta,
+        comprador: form.comprador,
+        monto: orden.monto,
+        tarjeta_ultimos4: orden.tarjeta ? orden.tarjeta.slice(-4) : "----",
+        qr_texto: `ENTRADA-${codigoSeguro ?? "CONFIRMADA"}`,
+      });
 
       setReserva(null);
     } catch (err: unknown) {
@@ -474,12 +522,21 @@ export default function CheckoutCulqiModal({
                 </div>
               </div>
 
-              {/* QR Renderizado Único con HMAC Criptográfico */}
+              {/* QR Renderizado Único con HMAC Criptográfico (sin dangerouslySetInnerHTML) */}
               <div className="pt-2 flex flex-col items-center justify-center border-t">
-                <div
-                  className="w-40 h-40 flex items-center justify-center p-2 bg-white border-2 border-gray-200 rounded-md shadow-xs overflow-hidden"
-                  dangerouslySetInnerHTML={{ __html: entradaEmitida.qr_svg || entradaEmitida.qr || "" }}
-                />
+                <div className="w-40 h-40 flex items-center justify-center p-2 bg-white border-2 border-gray-200 rounded-md shadow-xs overflow-hidden">
+                  {extraerDataUriQR(entradaEmitida.qr_svg || entradaEmitida.qr) ? (
+                    <img
+                      src={extraerDataUriQR(entradaEmitida.qr_svg || entradaEmitida.qr) || ""}
+                      alt="Código QR de entrada"
+                      className="w-full h-full object-contain"
+                    />
+                  ) : (
+                    <span className="text-[10px] font-mono text-gray-600 text-center break-all">
+                      {entradaEmitida.qr_texto || entradaEmitida.codigo}
+                    </span>
+                  )}
+                </div>
                 <span className="text-[10px] text-gray-500 pt-2 font-semibold tracking-tight text-center">
                   Código QR único e intransferible. Presenta este e-ticket en la puerta del Estadio Nacional.
                 </span>
