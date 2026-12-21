@@ -1,0 +1,44 @@
+name: CI - Calidad y Cobertura (SonarQube Cloud)
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  calidad-go:
+    name: Go Vet, Pruebas Unitarias y SonarQube Cloud
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout del repositorio
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Configurar Go según go.mod
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Análisis estático (go vet)
+        run: go vet ./...
+
+      - name: Pruebas unitarias y cobertura
+        run: go test -v -race ./... -coverprofile=coverage.out
+
+      - name: Resumen de cobertura
+        run: go tool cover -func=coverage.out
+
+      - name: Escaneo en SonarQube Cloud
+        uses: SonarSource/sonarqube-scan-action@v9.0.0
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
