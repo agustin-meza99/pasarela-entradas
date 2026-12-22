@@ -21,8 +21,8 @@ services:
       dockerfile: Dockerfile
     container_name: tiquetera_app
     restart: unless-stopped
-    ports:
-      - "127.0.0.1:8000:8000"
+    expose:
+      - "8000"
     env_file:
       - .env
     environment:
