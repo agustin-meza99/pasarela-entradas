@@ -12,6 +12,16 @@ import (
 	"time"
 )
 
+// GestorSala define el contrato de la sala de espera virtual (en memoria o distribuida en Redis).
+type GestorSala interface {
+	Entrar() (string, int64)
+	Consultar(ticket string) *EstadoSala
+	ValidarPase(pase string) string
+	EmitirPase(ticket string) string
+	Resumen() ResumenSala
+	IniciarAdmitidor(stop <-chan struct{})
+}
+
 type SalaEspera struct {
 	admitidosPorSeg int
 	segundosPase    int64

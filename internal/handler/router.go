@@ -32,10 +32,10 @@ var (
 type DependenciasRouter struct {
 	Cfg       *config.Config
 	Repo      *repository.Repositorio
-	Sala      *service.SalaEspera
+	Sala      service.GestorSala
 	Pasarela  service.PasarelaPago
 	Simulador *service.PasarelaSimulada
-	LimiteIP  *service.LimitadorPeticiones
+	LimiteIP  service.Limitador
 	Entradas  *service.ServicioEntradas
 	Metricas  *service.Metricas
 	StaticDir string
@@ -44,10 +44,10 @@ type DependenciasRouter struct {
 type RouterHandler struct {
 	cfg       *config.Config
 	repo      *repository.Repositorio
-	sala      *service.SalaEspera
+	sala      service.GestorSala
 	pasarela  service.PasarelaPago
 	simulador *service.PasarelaSimulada
-	limiteIP  *service.LimitadorPeticiones
+	limiteIP  service.Limitador
 	entradas  *service.ServicioEntradas
 	metricas  *service.Metricas
 	mux       *http.ServeMux

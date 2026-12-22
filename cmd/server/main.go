@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
 
 	"pasarela-entradas/internal/config"
 	"pasarela-entradas/internal/handler"
@@ -44,12 +45,42 @@ func main() {
 		log.Printf("Advertencia de conexión a BD: %v (asegúrate de que PostgreSQL esté corriendo)", err)
 	}
 
-	// 2. Instanciar Servicios del Núcleo
-	sala := service.NuevaSalaEspera(cfg.SalaAdmitidosPorSeg, cfg.PaseMinutos, cfg.Secreto)
+	// 2. Instanciar Servicios del Núcleo (Redis si REDIS_URL está configurado, o memoria local)
+	var sala service.GestorSala
+	var limiteIP service.Limitador
+	var rdb *redis.Client
+	backendEstado := "memoria local"
+
+	if cfg.RedisURL != "" {
+		opt, err := redis.ParseURL(cfg.RedisURL)
+		if err != nil {
+			log.Fatalf("Error al parsear REDIS_URL: %v", err)
+		}
+		opt.PoolSize = max(cfg.PoolMax, 20)
+		opt.DialTimeout = 3 * time.Second
+		opt.ReadTimeout = 2 * time.Second
+		opt.WriteTimeout = 2 * time.Second
+
+		rdb = redis.NewClient(opt)
+		pingCtx, pingCancel := context.WithTimeout(context.Background(), 3*time.Second)
+		err = rdb.Ping(pingCtx).Err()
+		pingCancel()
+		if err != nil {
+			log.Fatalf("No se pudo conectar a Redis: %v", err)
+		}
+		defer func() { _ = rdb.Close() }()
+
+		sala = service.NuevaSalaEsperaRedis(rdb, cfg.SalaAdmitidosPorSeg, cfg.PaseMinutos, cfg.Secreto)
+		limiteIP = service.NuevoLimitadorRedis(rdb, cfg.LimitePeticiones, cfg.VentanaSegundos)
+		backendEstado = "Redis distribuido"
+	} else {
+		sala = service.NuevaSalaEspera(cfg.SalaAdmitidosPorSeg, cfg.PaseMinutos, cfg.Secreto)
+		limiteIP = service.NuevoLimitador(cfg.LimitePeticiones, cfg.VentanaSegundos)
+	}
+
 	simulador := service.NuevaPasarela(cfg.PagoLatenciaMs)
 	culqi := service.NuevoCulqiService(cfg.CulqiSecretKey)
 	pasarela := service.NuevoGestorPasarela(culqi, simulador, cfg.ProveedorPago)
-	limiteIP := service.NuevoLimitador(cfg.LimitePeticiones, cfg.VentanaSegundos)
 	entradas := service.NuevoServicioEntradas(cfg.Secreto)
 	metricas := service.NuevasMetricas()
 
@@ -81,7 +112,7 @@ func main() {
 	}
 
 	log.Printf("Servidor de alta concurrencia en Go iniciado en http://localhost:%s", cfg.Puerto)
-	log.Printf("Modo de reserva: %s | Antibots: %v | Admitidos/seg: %d", cfg.ModoReserva, cfg.Antibots, cfg.SalaAdmitidosPorSeg)
+	log.Printf("Modo de reserva: %s | Estado sala/antibots: %s | Antibots: %v | Admitidos/seg: %d", cfg.ModoReserva, backendEstado, cfg.Antibots, cfg.SalaAdmitidosPorSeg)
 
 	// Manejo de apagado elegante (Graceful Shutdown)
 	go func() {

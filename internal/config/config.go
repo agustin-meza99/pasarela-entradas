@@ -9,8 +9,9 @@ import (
 )
 
 type Config struct {
-	DatabaseURL          string
-	ModoReserva          string
+	DatabaseURL         string
+	RedisURL            string
+	ModoReserva         string
 	ReservaMinutos       int
 	PaseMinutos          int
 	MaxEntradasCliente   int
@@ -46,6 +47,7 @@ func Cargar() *Config {
 
 	return &Config{
 		DatabaseURL:         getEnv("DATABASE_URL", "postgresql://localhost:5432/pasarela"),
+		RedisURL:            getEnv("REDIS_URL", ""),
 		ModoReserva:         modo,
 		ReservaMinutos:      getEnvInt("RESERVA_MINUTOS", 5),
 		PaseMinutos:         getEnvInt("PASE_MINUTOS", 15),

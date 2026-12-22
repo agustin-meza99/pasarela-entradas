@@ -210,6 +210,11 @@ func (p *PasarelaSimulada) Cobrar(ctx context.Context, token string, monto float
 
 // --- Antibots: Limitador por IP (Ventana Deslizante) ---
 
+// Limitador define el contrato de control de tasa por IP (memoria o Redis).
+type Limitador interface {
+	Permitir(ip string) (bool, int)
+}
+
 type LimitadorPeticiones struct {
 	maximo         int
 	ventana        time.Duration

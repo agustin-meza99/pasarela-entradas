@@ -48,6 +48,7 @@ fi
 echo ">>> 5. Configurando variables de entorno de produccion (.env)..."
 if [[ ! -f .env ]]; then
     PG_PASS="$(openssl rand -hex 16)"
+    REDIS_PASS="$(openssl rand -hex 16)"
     ADM_PASS="$(openssl rand -hex 16)"
     HMAC_SECRET="$(openssl rand -hex 32)"
     cat << EOF > .env
@@ -55,6 +56,8 @@ POSTGRES_USER=postgres
 POSTGRES_PASSWORD=${PG_PASS}
 POSTGRES_DB=pasarela
 DATABASE_URL=postgresql://postgres:${PG_PASS}@db:5432/pasarela?sslmode=disable
+REDIS_PASSWORD=${REDIS_PASS}
+REDIS_URL=redis://:${REDIS_PASS}@redis:6379/0
 MODO_RESERVA=sala
 RESERVA_MINUTOS=5
 PASE_MINUTOS=15
