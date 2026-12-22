@@ -73,6 +73,11 @@ def leer_metricas_k6():
                     ESTADO["metricas"]["p99"] = round(vals.get("p(99)", 0.0), 2)
                 if "http_reqs" in m:
                     ESTADO["metricas"]["reqs_total"] = int(m["http_reqs"].get("values", {}).get("count", 0))
+                m_bloq = m.get("bloqueos_429") or m.get("bloqueos_ddos_429")
+                if m_bloq:
+                    bloq = int(m_bloq.get("values", {}).get("count", 0))
+                    if bloq > 0:
+                        ESTADO["metricas"]["bloqueo_texto"] = f"{bloq:,} bloq. (429)"
         except Exception:
             pass
 
@@ -80,6 +85,20 @@ def leer_metricas_k6():
 def actualizar_metricas_desde_salida(tipo, salida):
     if tipo in ("carga", "masiva_custom"):
         leer_metricas_k6()
+        # Respaldo directo desde la salida estándar de k6 si k6.json no trajo algún valor
+        m_tot = re.search(r"Total Peticiones Reales:\s+(\d+)", salida)
+        m_bloq = re.search(r"Bloqueos[^:]*\(429\):\s+(\d+)", salida)
+        m_res = re.search(r"Reservas (?:conseguidas|Exitosas[^:]*):\s+(\d+)", salida)
+        m_p95 = re.search(r"(?:p95 de la reserva|Latencia p95 de Reserva):\s+([\d.]+)\s+ms", salida)
+        if ESTADO["metricas"]["reqs_total"] == 0:
+            if m_tot:
+                ESTADO["metricas"]["reqs_total"] = int(m_tot.group(1))
+            elif m_bloq or m_res:
+                ESTADO["metricas"]["reqs_total"] = (int(m_bloq.group(1)) if m_bloq else 0) + (int(m_res.group(1)) if m_res else 0)
+        if ESTADO["metricas"]["p95"] is None and m_p95:
+            ESTADO["metricas"]["p95"] = round(float(m_p95.group(1)), 2)
+        if m_bloq and int(m_bloq.group(1)) > 0:
+            ESTADO["metricas"]["bloqueo_texto"] = f"{int(m_bloq.group(1)):,} bloq. (429)"
         return
 
     if tipo == "sobreventa":
@@ -124,11 +143,25 @@ def ejecutar_comando_fondo(tipo, nombre, comando_argv):
     ESTADO["prueba_actual"] = nombre
     ESTADO["salida_consola"] = f">>> Iniciando {nombre} contra {ESTADO['objetivo']}...\n"
     ESTADO["ultima_actualizacion"] = time.strftime("%Y-%m-%d %H:%M:%S")
+    # Reiniciar tarjetas KPI para no mezclar resultados de una prueba anterior
+    ESTADO["metricas"] = {
+        "p50": None,
+        "p90": None,
+        "p95": None,
+        "p99": None,
+        "reqs_total": 0,
+        "sobreventa_texto": "--",
+        "bloqueo_texto": "--",
+    }
 
     def run():
         global ESTADO
         try:
             workdir = "/root/pasarela-entradas" if os.path.isdir("/root/pasarela-entradas") else os.getcwd()
+            os.makedirs(os.path.join(workdir, "resultados"), exist_ok=True)
+            k6_json = os.path.join(workdir, "resultados", "k6.json")
+            if tipo in ("carga", "masiva_custom") and os.path.exists(k6_json):
+                os.remove(k6_json)
             proc = subprocess.Popen(
                 comando_argv,
                 cwd=workdir,
@@ -268,6 +301,7 @@ HTML_PAGINA = """<!DOCTYPE html>
 
   <script>
     let objetivoCargado = false;
+    let ultimaConsola = "";
 
     function sincronizarVUs() {
       const rps = document.getElementById('selectRps').value;
@@ -296,16 +330,22 @@ HTML_PAGINA = """<!DOCTYPE html>
         }
 
         const consola = document.getElementById('consola');
-        consola.textContent = data.salida_consola;
-        consola.scrollTop = consola.scrollHeight;
+        if (data.salida_consola !== ultimaConsola) {
+          const estaAbajo = (consola.scrollHeight - consola.scrollTop - consola.clientHeight) < 40;
+          consola.textContent = data.salida_consola;
+          ultimaConsola = data.salida_consola;
+          if (estaAbajo) {
+            consola.scrollTop = consola.scrollHeight;
+          }
+        }
 
-        document.getElementById('valReqs').textContent = data.metricas.reqs_total;
+        document.getElementById('valReqs').textContent = Number(data.metricas.reqs_total || 0).toLocaleString('es-PE');
         document.getElementById('valP95').textContent = data.metricas.p95 !== null ? data.metricas.p95 + ' ms' : '--';
         document.getElementById('valSobreventa').textContent = data.metricas.sobreventa_texto || '--';
-        if (data.metricas.p99 !== null) {
-          document.getElementById('valP99').textContent = data.metricas.p99 + ' ms';
-        } else if (data.metricas.bloqueo_texto && data.metricas.bloqueo_texto !== '--') {
+        if (data.metricas.bloqueo_texto && data.metricas.bloqueo_texto !== '--') {
           document.getElementById('valP99').textContent = data.metricas.bloqueo_texto;
+        } else if (data.metricas.p99 !== null) {
+          document.getElementById('valP99').textContent = data.metricas.p99 + ' ms';
         } else {
           document.getElementById('valP99').textContent = '--';
         }
@@ -387,12 +427,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             comandos = {
                 "sobreventa": ["python3", "pruebas/sobreventa.py", "--url", obj, "--clientes", str(min(vus_int, 300))],
                 "bots": ["python3", "pruebas/bots.py", "--url", obj, "--limite", str(LIMITE_ANTIBOTS_DEFAULT)],
-                "carga": ["k6", "run", "-e", f"BASE={obj}", "-e", f"VUS={min(vus_int, 800)}", "pruebas/carga.js"],
+                "carga": ["k6", "run", "-e", f"BASE={obj}", "-e", f"VUS={vus}", "pruebas/carga.js"],
                 "latencia": ["python3", "pruebas/latencia.py", "--url", obj, "--clientes", "100", "--ritmo", "50"],
                 "masiva_custom": ["k6", "run", "-e", f"BASE={obj}", "-e", f"RPS={rps}", "-e", f"VUS={vus}", "pruebas/carga_masiva_250k.js"],
             }
             cmd_argv = comandos.get(tipo, comandos["sobreventa"])
-            etiqueta = f"{tipo} ({rps} req/s · {vus} VUs)" if tipo == "masiva_custom" else tipo
+            etiqueta = f"{tipo} ({rps} req/s · {vus} VUs)" if tipo == "masiva_custom" else f"{tipo} ({vus} VUs)" if tipo == "carga" else tipo
             ejecutar_comando_fondo(tipo, etiqueta, cmd_argv)
 
             self.send_response(200)

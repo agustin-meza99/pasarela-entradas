@@ -49,8 +49,8 @@ export function setup() {
     fail(`Respuesta inesperada de asientos: ${resAsientos.body}`);
   }
   const libres = asientos.filter((a) => a.estado === "libre").map((a) => a.id);
-  if (libres.length < VUS) {
-    fail(`Aforo insuficiente para ${VUS} VUs: solo hay ${libres.length} asientos libres.`);
+  if (libres.length === 0) {
+    fail("No hay asientos libres para ejecutar la prueba de carga.");
   }
 
   return { modo: cfg.json().modo, asientosLibres: libres };
