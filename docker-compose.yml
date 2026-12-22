@@ -5,6 +5,8 @@ services:
       dockerfile: nginx/Dockerfile
     container_name: tiquetera_nginx
     restart: unless-stopped
+    environment:
+      - CERT_SAN_IP=${CERT_SAN_IP:-}
     ports:
       - "80:8080"
       - "443:8443"

@@ -16,7 +16,7 @@ import time
 import urllib.parse
 
 PUERTO = 5665
-OBJETIVO_DEFAULT = "https://ticketperu.duckdns.org"
+OBJETIVO_DEFAULT = os.environ.get("BASE", "https://ticketperu.duckdns.org")
 
 ESTADO = {
     "ejecutando": False,

@@ -79,16 +79,35 @@ pip install --only-binary :all: httpx==0.28.1
 # Instalar httpx a nivel global para el dashboard
 python3 -m pip install --only-binary :all: httpx==0.28.1 --break-system-packages 2>/dev/null || true
 
-echo ">>> 7. Configurando e iniciando el Dashboard Web del Atacante como servicio Systemd..."
-cat << 'EOF' > /etc/systemd/system/tiquetera-dashboard.service
+echo ">>> 7. Generando certificado TLS 1.3 para el Dashboard Atacante..."
+ATTACKER_IP="$(curl --proto '=https' --tlsv1.2 -s https://ifconfig.me || true)"
+mkdir -p /root/pasarela-entradas/certificados
+if [[ ! -f /root/pasarela-entradas/certificados/clave.pem ]]; then
+    SAN="DNS:localhost,IP:127.0.0.1"
+    if [[ -n "${ATTACKER_IP}" ]]; then
+        SAN="${SAN},IP:${ATTACKER_IP}"
+    fi
+    openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
+        -keyout /root/pasarela-entradas/certificados/clave.pem \
+        -out /root/pasarela-entradas/certificados/certificado.pem \
+        -subj "/C=PE/ST=Madre de Dios/L=Puerto Maldonado/O=Tiquetera Atacante/CN=atacante.local" \
+        -addext "subjectAltName=${SAN}"
+    chmod 600 /root/pasarela-entradas/certificados/clave.pem
+fi
+
+echo ">>> 8. Configurando e iniciando el Dashboard Web del Atacante como servicio Systemd..."
+cat << EOF > /etc/systemd/system/tiquetera-dashboard.service
 [Unit]
-Description=Dashboard Web de Pruebas de Carga Tiquetera
+Description=Dashboard Web de Pruebas de Carga Tiquetera (TLS 1.3)
 After=network.target
 
 [Service]
 Type=simple
 User=root
 WorkingDirectory=/root/pasarela-entradas
+Environment=BASE=${BASE:-https://ticketperu.duckdns.org}
+Environment=DASHBOARD_TLS_CERT=/root/pasarela-entradas/certificados/certificado.pem
+Environment=DASHBOARD_TLS_KEY=/root/pasarela-entradas/certificados/clave.pem
 ExecStart=/usr/bin/python3 /root/pasarela-entradas/scripts/servidor_dashboard_atacante.py
 Restart=always
 RestartSec=5
@@ -101,5 +120,5 @@ systemctl daemon-reload
 systemctl enable --now tiquetera-dashboard
 
 echo "=========================================================================="
-echo ">>> Atacante / Generador de Carga listo en puerto 5665 (IP: $(curl --proto '=https' --tlsv1.2 -s https://ifconfig.me))"
+echo ">>> Atacante / Generador de Carga listo en https://${ATTACKER_IP}:5665"
 echo "=========================================================================="
