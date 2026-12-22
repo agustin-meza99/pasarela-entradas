@@ -69,18 +69,24 @@ export default function CheckoutCulqiModal({
   const [mensajeError, setMensajeError] = useState<string | null>(null);
   const [entradaEmitida, setEntradaEmitida] = useState<EntradaGenerada | null>(null);
   const [culqiPublicKey, setCulqiPublicKey] = useState<string>("");
+  const [proveedorPago, setProveedorPago] = useState<string>("culqi");
 
   useEffect(() => {
     let activo = true;
     fetch("/api/config")
       .then((res) => (res.ok ? res.json() : null))
       .then((cfg) => {
-        if (activo && cfg && typeof cfg.culqi_public_key === "string") {
-          setCulqiPublicKey(cfg.culqi_public_key);
+        if (activo && cfg) {
+          if (typeof cfg.culqi_public_key === "string") {
+            setCulqiPublicKey(cfg.culqi_public_key);
+          }
+          if (typeof cfg.proveedor_pago === "string" && cfg.proveedor_pago) {
+            setProveedorPago(cfg.proveedor_pago);
+          }
         }
       })
       .catch(() => {
-        // Fallback silencioso al simulador si /api/config no devuelve llave pública
+        // Fallback silencioso si /api/config no responde
       });
     return () => {
       activo = false;
@@ -339,39 +345,36 @@ export default function CheckoutCulqiModal({
       let tokenPago = "";
 
       // Paso 1: Tokenización directa con Culqi API v2 (ISO 25010 - PCI-DSS)
-      if (culqiPublicKey) {
-        try {
-          const partesVence = form.vencimiento.split("/");
-          const mes = Number.parseInt(partesVence[0]?.trim() || "0", 10);
-          let anio = Number.parseInt(partesVence[1]?.trim() || "0", 10);
-          if (anio < 100) anio = 2000 + anio;
-          const numLimpio = form.numero.replace(/\s+/g, "");
+      if (proveedorPago === "culqi" && culqiPublicKey) {
+        const partesVence = form.vencimiento.split("/");
+        const mes = Number.parseInt(partesVence[0]?.trim() || "0", 10);
+        let anio = Number.parseInt(partesVence[1]?.trim() || "0", 10);
+        if (anio < 100) anio = 2000 + anio;
+        const numLimpio = form.numero.replace(/\s+/g, "");
 
-          const culqiTokenRes = await fetch("https://api.culqi.com/v2/tokens", {
-            method: "POST",
-            headers: {
-              "Authorization": `Bearer ${culqiPublicKey}`,
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-              card_number: numLimpio,
-              cvv: form.cvv.trim(),
-              expiration_month: mes,
-              expiration_year: anio,
-              email: form.email.trim(),
-            }),
-          });
+        const culqiTokenRes = await fetch("https://api.culqi.com/v2/tokens", {
+          method: "POST",
+          headers: {
+            "Authorization": `Bearer ${culqiPublicKey}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            card_number: numLimpio,
+            cvv: form.cvv.trim(),
+            expiration_month: mes,
+            expiration_year: anio,
+            email: form.email.trim(),
+          }),
+        });
 
-          const culqiJson = await culqiTokenRes.json();
-          if (culqiTokenRes.ok && culqiJson.id) {
-            tokenPago = culqiJson.id;
-          }
-        } catch {
-          // Fallback al simulador si no hay conexión a internet
+        const culqiJson = await culqiTokenRes.json().catch(() => ({}));
+        if (!culqiTokenRes.ok || !culqiJson.id) {
+          throw new Error(culqiJson.user_message || culqiJson.merchant_message || "Tarjeta rechazada por Culqi");
         }
+        tokenPago = culqiJson.id;
       }
 
-      // Si Culqi directo no devolvió token, recurrir al simulador local
+      // Si el entorno está en modo simulador o sin llave pública Culqi, usar simulador local
       if (!tokenPago) {
         const tokenRes = await fetch("/simulador-pasarela/tokenizar", {
           method: "POST",

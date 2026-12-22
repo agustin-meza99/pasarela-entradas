@@ -7,7 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
+	"math"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -55,8 +58,12 @@ type culqiCargoRespuesta struct {
 }
 
 func (c *CulqiService) Cobrar(ctx context.Context, token string, monto float64, descripcion, email string) (map[string]any, error) {
+	if strings.TrimSpace(c.llaveSecreta) == "" {
+		return nil, errors.New("llave secreta de Culqi (CULQI_SECRET_KEY) no configurada en el servidor")
+	}
+
 	// Culqi requiere el monto expresado en céntimos enteros (ej. S/ 150.00 -> 15000)
-	centimos := int(monto * 100)
+	centimos := int(math.Round(monto * 100))
 	if centimos <= 0 {
 		centimos = 1000 // Importe mínimo por defecto
 	}
@@ -97,6 +104,8 @@ func (c *CulqiService) Cobrar(ctx context.Context, token string, monto float64, 
 	if err := json.Unmarshal(respBytes, &data); err != nil {
 		return nil, fmt.Errorf("respuesta inválida de pasarela Culqi: %w", err)
 	}
+
+	log.Printf("[CULQI] POST /charges status=%d object=%s", resp.StatusCode, data.Object)
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 || data.Object == "error" {
 		msg := data.UserMessage

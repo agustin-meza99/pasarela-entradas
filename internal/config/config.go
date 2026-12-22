@@ -62,8 +62,8 @@ func Cargar() *Config {
 		AdminClave:          getEnv("ADMIN_CLAVE", ""),
 		Secreto:             secreto,
 		Puerto:              getEnv("PUERTO", "8000"),
-		CulqiPublicKey:      getEnv("CULQI_PUBLIC_KEY", ""),
-		CulqiSecretKey:      getEnv("CULQI_SECRET_KEY", ""),
+		CulqiPublicKey:      getEnv("CULQI_PUBLIC_KEY", getEnv("CULQI_LLAVE_PUBLICA", "")),
+		CulqiSecretKey:      getEnv("CULQI_SECRET_KEY", getEnv("CULQI_LLAVE_PRIVADA", "")),
 		ProveedorPago:       getEnv("PROVEEDOR_PAGO", "culqi"),
 	}
 }

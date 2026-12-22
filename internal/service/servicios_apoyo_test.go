@@ -176,6 +176,12 @@ func TestCulqiServiceYGestorPasarela(t *testing.T) {
 	if _, err := culqiErr.Cobrar(context.Background(), "tkn_test_err", 100, "Test", "a@b.com"); err == nil || !strings.Contains(err.Error(), "Fondos insuficientes") {
 		t.Fatalf("se esperaba error con user_message, obtenido: %v", err)
 	}
+
+	// Llave secreta vacía debe fallar rápido sin llamar a Culqi
+	culqiSinLlave := NuevoCulqiService("")
+	if _, err := culqiSinLlave.Cobrar(context.Background(), "tkn_test_empty", 100, "Test", "a@b.com"); err == nil {
+		t.Fatal("se esperaba error cuando CULQI_SECRET_KEY está vacía")
+	}
 }
 
 func TestLimitadorPeticiones(t *testing.T) {
