@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-"""Servidor Web Dashboard en Tiempo Real para el Atacante (Puerto 5665).
+"""Servidor Web Dashboard en Tiempo Real para el Atacante (Puerto 5665, TLS 1.3).
 
 Permite:
-- Configurar dinámicamente la URL / IP objetivo (ej. https://ticketperu.duckdns.org).
-- Formulario de parámetros en vivo: cantidad de personas simuladas (50k, 100k, 250k, 500k), duración y concurrencia.
-- Ejecución directa de pruebas RNF con telemetría en tiempo real y salida de terminal.
+- Configurar dinámicamente la URL / IP objetivo.
+- Elegir perfiles reales de concurrencia k6 (500 a 10,000 req/s y VUs reales).
+- Ejecutar pruebas RNF con telemetría real parseada en vivo (sin valores inventados).
 """
 import http.server
 import json
 import os
+import re
+import socket
 import ssl
 import subprocess
 import threading
@@ -17,21 +19,38 @@ import urllib.parse
 
 PUERTO = 5665
 OBJETIVO_DEFAULT = os.environ.get("BASE", "https://ticketperu.duckdns.org")
+LIMITE_ANTIBOTS_DEFAULT = int(os.environ.get("LIMITE_PETICIONES", "120"))
+
+
+def detectar_ip_local():
+    ip_env = os.environ.get("ATTACKER_IP", "").strip()
+    if ip_env:
+        return ip_env
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("1.1.1.1", 80))
+            return s.getsockname()[0]
+    except OSError:
+        return "localhost"
+
+
+IP_ATACANTE = detectar_ip_local()
 
 ESTADO = {
     "ejecutando": False,
     "prueba_actual": None,
+    "atacante_ip": IP_ATACANTE,
     "objetivo": OBJETIVO_DEFAULT,
     "salida_consola": "Listo para iniciar pruebas...\nObjetivo configurado: " + OBJETIVO_DEFAULT,
     "ultima_actualizacion": time.strftime("%Y-%m-%d %H:%M:%S"),
     "metricas": {
-        "p50": 0.0,
-        "p90": 0.0,
-        "p95": 0.0,
-        "p99": 0.0,
+        "p50": None,
+        "p90": None,
+        "p95": None,
+        "p99": None,
         "reqs_total": 0,
-        "sobreventa": 0,
-        "fallos": 0,
+        "sobreventa_texto": "--",
+        "bloqueo_texto": "--",
     },
 }
 
@@ -45,18 +64,61 @@ def leer_metricas_k6():
             with open(ruta, "r", encoding="utf-8") as f:
                 d = json.load(f)
                 m = d.get("metrics", {})
-                if "http_req_duration" in m:
-                    ESTADO["metricas"]["p50"] = round(m["http_req_duration"].get("values", {}).get("med", 0), 2)
-                    ESTADO["metricas"]["p90"] = round(m["http_req_duration"].get("values", {}).get("p(90)", 0), 2)
-                    ESTADO["metricas"]["p95"] = round(m["http_req_duration"].get("values", {}).get("p(95)", 0), 2)
-                    ESTADO["metricas"]["p99"] = round(m["http_req_duration"].get("values", {}).get("p(99)", 0), 2)
+                fuente_lat = m.get("reserva_ms") or m.get("http_req_duration") or {}
+                vals = fuente_lat.get("values", {})
+                if vals:
+                    ESTADO["metricas"]["p50"] = round(vals.get("med", 0.0), 2)
+                    ESTADO["metricas"]["p90"] = round(vals.get("p(90)", 0.0), 2)
+                    ESTADO["metricas"]["p95"] = round(vals.get("p(95)", 0.0), 2)
+                    ESTADO["metricas"]["p99"] = round(vals.get("p(99)", 0.0), 2)
                 if "http_reqs" in m:
-                    ESTADO["metricas"]["reqs_total"] = m["http_reqs"].get("values", {}).get("count", 0)
+                    ESTADO["metricas"]["reqs_total"] = int(m["http_reqs"].get("values", {}).get("count", 0))
         except Exception:
             pass
 
 
-def ejecutar_comando_fondo(nombre, comando_argv):
+def actualizar_metricas_desde_salida(tipo, salida):
+    if tipo in ("carga", "masiva_custom"):
+        leer_metricas_k6()
+        return
+
+    if tipo == "sobreventa":
+        m201 = re.search(r"201 Reservado:\s+(\d+)", salida)
+        m409 = re.search(r"409 Ya no disponible:\s+(\d+)", salida)
+        if m201:
+            exitos = int(m201.group(1))
+            conflictos = int(m409.group(1)) if m409 else 0
+            ESTADO["metricas"]["reqs_total"] = exitos + conflictos
+            if exitos == 1:
+                ESTADO["metricas"]["sobreventa_texto"] = "0.00 % (CUMPLE)"
+            elif exitos > 1:
+                pct = ((exitos - 1) / exitos) * 100.0
+                ESTADO["metricas"]["sobreventa_texto"] = f"{pct:.2f} % ({exitos} ganadores)"
+            else:
+                ESTADO["metricas"]["sobreventa_texto"] = "Sin reservas (revisar)"
+
+    elif tipo == "latencia":
+        m_resp = re.search(r"Respuestas medidas:\s+(\d+)", salida)
+        m_p95 = re.search(r"p95:\s+([\d.]+)\s+ms", salida)
+        m_p99 = re.search(r"p99:\s+([\d.]+)\s+ms", salida)
+        if m_resp:
+            ESTADO["metricas"]["reqs_total"] = int(m_resp.group(1))
+        if m_p95:
+            ESTADO["metricas"]["p95"] = round(float(m_p95.group(1)), 2)
+        if m_p99:
+            ESTADO["metricas"]["p99"] = round(float(m_p99.group(1)), 2)
+
+    elif tipo == "bots":
+        m200 = re.search(r"Pasaron \(200\):\s+(\d+)", salida)
+        m429 = re.search(r"Bloqueadas \(429\):\s+(\d+)\s+\(([\d.]+)\s*%\)", salida)
+        if m200 and m429:
+            pasaron = int(m200.group(1))
+            bloq = int(m429.group(1))
+            ESTADO["metricas"]["reqs_total"] = pasaron + bloq
+            ESTADO["metricas"]["bloqueo_texto"] = f"{m429.group(2)} % ({bloq} bloq.)"
+
+
+def ejecutar_comando_fondo(tipo, nombre, comando_argv):
     global ESTADO
     ESTADO["ejecutando"] = True
     ESTADO["prueba_actual"] = nombre
@@ -84,7 +146,7 @@ def ejecutar_comando_fondo(nombre, comando_argv):
                 ESTADO["salida_consola"] = "".join(lineas)
             proc.stdout.close()
             proc.wait()
-            leer_metricas_k6()
+            actualizar_metricas_desde_salida(tipo, "".join(lineas))
         except Exception as e:
             ESTADO["salida_consola"] += f"\nError de ejecución: {e}"
         finally:
@@ -110,7 +172,7 @@ HTML_PAGINA = """<!DOCTYPE html>
     .status-idle { background: #065f46; color: #6ee7b7; }
     .status-running { background: #991b1b; color: #fca5a5; animation: pulse 1.5s infinite; }
     @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.6; } }
-    
+
     .panel-form { background: #111827; border: 1px solid #1f2937; border-radius: 8px; padding: 1.25rem; margin-bottom: 1.5rem; }
     .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem; align-items: flex-end; }
     .form-group label { display: block; font-size: 0.75rem; font-weight: bold; color: #9ca3af; text-transform: uppercase; margin-bottom: 0.4rem; }
@@ -129,42 +191,41 @@ HTML_PAGINA = """<!DOCTYPE html>
     .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem; margin-bottom: 1.5rem; }
     .card { background: #111827; border: 1px solid #1f2937; border-radius: 8px; padding: 1.2rem; }
     .card-title { font-size: 0.75rem; color: #9ca3af; text-transform: uppercase; font-weight: bold; }
-    .card-val { font-size: 1.8rem; font-weight: 900; margin-top: 0.5rem; color: #38bdf8; }
-    
+    .card-val { font-size: 1.5rem; font-weight: 900; margin-top: 0.5rem; color: #38bdf8; }
+
     .terminal-box { background: #000; border: 1px solid #1f2937; border-radius: 8px; padding: 1rem; margin-bottom: 1.5rem; }
-    pre { margin: 0; font-family: monospace; font-size: 0.8rem; color: #10b981; max-height: 320px; overflow-y: auto; white-space: pre-wrap; word-break: break-all; }
+    pre { margin: 0; font-family: monospace; font-size: 0.8rem; color: #10b981; max-height: 360px; overflow-y: auto; white-space: pre-wrap; word-break: break-all; }
   </style>
 </head>
 <body>
   <div class="container">
     <div class="header">
       <div>
-        <div class="title">Centro de Control de Pruebas de Carga & RNF</div>
-        <div style="color: #94a3b8; font-size: 0.85rem; margin-top: 0.2rem;">Atacante: <code>64.177.58.106</code></div>
+        <div class="title">Centro de Control de Pruebas de Carga & RNF (Métricas Reales)</div>
+        <div style="color: #94a3b8; font-size: 0.85rem; margin-top: 0.2rem;">Atacante: <code id="ipAtacante">detectando...</code></div>
       </div>
       <div id="statusBadge" class="status-badge status-idle">EN ESPERA</div>
     </div>
 
-    <!-- Formulario de Configuración Dinámica de Ataque -->
     <div class="panel-form">
       <div class="form-grid">
         <div class="form-group" style="grid-column: span 2;">
           <label for="inputTarget">Servidor Objetivo:</label>
-          <input type="text" id="inputTarget" class="form-control" value="https://ticketperu.duckdns.org" />
+          <input type="text" id="inputTarget" class="form-control" value="" />
         </div>
         <div class="form-group">
-          <label for="selectVolumen">Volumen de Personas:</label>
-          <select id="selectVolumen" class="form-control">
-            <option value="50000">50,000 personas</option>
-            <option value="100000">100,000 personas</option>
-            <option value="250000" selected>250,000 personas (Avalancha)</option>
-            <option value="300000">300,000 personas (Stress Crítico)</option>
-            <option value="500000">500,000 personas (Overload)</option>
+          <label for="selectRps">Perfil Real de Estrés k6 (RPS):</label>
+          <select id="selectRps" class="form-control" onchange="sincronizarVUs()">
+            <option value="500">500 req/s (Carga Base · 500 VUs)</option>
+            <option value="1000" selected>1,000 req/s (Pico Medio · 1,000 VUs)</option>
+            <option value="2500">2,500 req/s (Alta Concurrencia · 2,500 VUs)</option>
+            <option value="5000">5,000 req/s (Estrés Fuerte · 5,000 VUs)</option>
+            <option value="10000">10,000 req/s (Estrés Máximo 1 Nodo · 10,000 VUs)</option>
           </select>
         </div>
         <div class="form-group">
-          <label for="inputVUs">VUs Simultáneos k6:</label>
-          <input type="number" id="inputVUs" class="form-control" value="200" min="10" max="2000" />
+          <label for="inputVUs">VUs Máximos k6 (Reales):</label>
+          <input type="number" id="inputVUs" class="form-control" value="1000" min="50" max="10000" />
         </div>
         <div class="form-group">
           <button class="btn-apply" onclick="guardarConfig()">Fijar Parámetros</button>
@@ -172,36 +233,33 @@ HTML_PAGINA = """<!DOCTYPE html>
       </div>
     </div>
 
-    <!-- Botonera de Pruebas -->
     <div class="actions">
       <button class="btn btn-red" onclick="disparar('sobreventa')">1. Disparar Sobreventa (RNF-03)</button>
       <button class="btn" onclick="disparar('bots')">2. Test Antibots (RNF-05)</button>
       <button class="btn" onclick="disparar('carga')">3. Carga k6 Personalizada</button>
       <button class="btn" onclick="disparar('latencia')">4. Test Latencia (Percentiles)</button>
-      <button class="btn btn-mass" onclick="disparar('masiva_custom')">5. Avalancha Masiva Seleccionada</button>
+      <button class="btn btn-mass" onclick="disparar('masiva_custom')">5. Estrés Real k6 (Perfil)</button>
     </div>
 
-    <!-- Métricas -->
     <div class="cards">
       <div class="card">
-        <div class="card-title">Peticiones Totales</div>
+        <div class="card-title">Peticiones Reales Medidas</div>
         <div class="card-val" id="valReqs">0</div>
       </div>
       <div class="card">
         <div class="card-title">Latencia p95 (Meta &lt; 300ms)</div>
-        <div class="card-val" id="valP95" style="color: #10b981;">0.0 ms</div>
+        <div class="card-val" id="valP95" style="color: #10b981;">--</div>
       </div>
       <div class="card">
-        <div class="card-title">Sobreventa Detectada</div>
-        <div class="card-val" style="color: #10b981;">0.00 %</div>
+        <div class="card-title">Sobreventa Real (RNF-03)</div>
+        <div class="card-val" id="valSobreventa" style="color: #10b981;">--</div>
       </div>
       <div class="card">
-        <div class="card-title">Latencia Máxima p99</div>
-        <div class="card-val" id="valP99" style="color: #fbbf24;">0.0 ms</div>
+        <div class="card-title">Latencia p99 / Bloqueo 429</div>
+        <div class="card-val" id="valP99" style="color: #fbbf24;">--</div>
       </div>
     </div>
 
-    <!-- Salida Terminal -->
     <div class="terminal-box">
       <div style="font-size: 0.75rem; color: #9ca3af; margin-bottom: 0.5rem; font-weight: bold; text-transform: uppercase;">Salida de Terminal en Vivo:</div>
       <pre id="consola">Esperando ejecución...</pre>
@@ -211,11 +269,18 @@ HTML_PAGINA = """<!DOCTYPE html>
   <script>
     let objetivoCargado = false;
 
+    function sincronizarVUs() {
+      const rps = document.getElementById('selectRps').value;
+      document.getElementById('inputVUs').value = rps;
+    }
+
     async function actualizar() {
       try {
         const res = await fetch('/api/estado');
         const data = await res.json();
-        
+
+        document.getElementById('ipAtacante').textContent = data.atacante_ip || 'localhost';
+
         const badge = document.getElementById('statusBadge');
         if (data.ejecutando) {
           badge.textContent = 'EJECUTANDO: ' + data.prueba_actual;
@@ -230,10 +295,20 @@ HTML_PAGINA = """<!DOCTYPE html>
           objetivoCargado = true;
         }
 
-        document.getElementById('consola').textContent = data.salida_consola;
+        const consola = document.getElementById('consola');
+        consola.textContent = data.salida_consola;
+        consola.scrollTop = consola.scrollHeight;
+
         document.getElementById('valReqs').textContent = data.metricas.reqs_total;
-        document.getElementById('valP95').textContent = data.metricas.p95 + ' ms';
-        document.getElementById('valP99').textContent = data.metricas.p99 + ' ms';
+        document.getElementById('valP95').textContent = data.metricas.p95 !== null ? data.metricas.p95 + ' ms' : '--';
+        document.getElementById('valSobreventa').textContent = data.metricas.sobreventa_texto || '--';
+        if (data.metricas.p99 !== null) {
+          document.getElementById('valP99').textContent = data.metricas.p99 + ' ms';
+        } else if (data.metricas.bloqueo_texto && data.metricas.bloqueo_texto !== '--') {
+          document.getElementById('valP99').textContent = data.metricas.bloqueo_texto;
+        } else {
+          document.getElementById('valP99').textContent = '--';
+        }
       } catch (e) {}
     }
 
@@ -245,9 +320,9 @@ HTML_PAGINA = """<!DOCTYPE html>
 
     async function disparar(tipo) {
       await guardarConfig();
-      const volumen = document.getElementById('selectVolumen').value;
+      const rps = document.getElementById('selectRps').value;
       const vus = document.getElementById('inputVUs').value;
-      await fetch(`/api/ejecutar?tipo=${tipo}&volumen=${volumen}&vus=${vus}`, { method: 'POST' });
+      await fetch(`/api/ejecutar?tipo=${tipo}&rps=${rps}&vus=${vus}`, { method: 'POST' });
       actualizar();
     }
 
@@ -303,20 +378,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return
 
             tipo = params.get("tipo", ["sobreventa"])[0]
-            volumen = str(max(1000, min(int(params.get("volumen", ["250000"])[0]), 500000)))
-            vus_int = max(1, min(int(params.get("vus", ["200"])[0]), 2000))
+            rps_int = max(50, min(int(params.get("rps", ["1000"])[0]), 10000))
+            vus_int = max(10, min(int(params.get("vus", ["1000"])[0]), 10000))
+            rps = str(rps_int)
             vus = str(vus_int)
             obj = ESTADO["objetivo"]
 
             comandos = {
                 "sobreventa": ["python3", "pruebas/sobreventa.py", "--url", obj, "--clientes", str(min(vus_int, 300))],
-                "bots": ["python3", "pruebas/bots.py", "--url", obj],
-                "carga": ["k6", "run", "-e", f"BASE={obj}", "-e", f"VUS={vus}", "pruebas/carga.js"],
+                "bots": ["python3", "pruebas/bots.py", "--url", obj, "--limite", str(LIMITE_ANTIBOTS_DEFAULT)],
+                "carga": ["k6", "run", "-e", f"BASE={obj}", "-e", f"VUS={min(vus_int, 800)}", "pruebas/carga.js"],
                 "latencia": ["python3", "pruebas/latencia.py", "--url", obj, "--clientes", "100", "--ritmo", "50"],
-                "masiva_custom": ["k6", "run", "-e", f"BASE={obj}", "-e", f"VOLUMEN={volumen}", "-e", f"VUS={vus}", "pruebas/carga_masiva_250k.js"],
+                "masiva_custom": ["k6", "run", "-e", f"BASE={obj}", "-e", f"RPS={rps}", "-e", f"VUS={vus}", "pruebas/carga_masiva_250k.js"],
             }
             cmd_argv = comandos.get(tipo, comandos["sobreventa"])
-            ejecutar_comando_fondo(f"{tipo} ({volumen} personas)", cmd_argv)
+            etiqueta = f"{tipo} ({rps} req/s · {vus} VUs)" if tipo == "masiva_custom" else tipo
+            ejecutar_comando_fondo(tipo, etiqueta, cmd_argv)
 
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
@@ -331,7 +408,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    leer_metricas_k6()
     servidor = http.server.ThreadingHTTPServer(("0.0.0.0", PUERTO), Handler)
     cert_path = os.environ.get("DASHBOARD_TLS_CERT", "certificados/certificado.pem")
     key_path = os.environ.get("DASHBOARD_TLS_KEY", "certificados/clave.pem")

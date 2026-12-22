@@ -106,6 +106,7 @@ Type=simple
 User=root
 WorkingDirectory=/root/pasarela-entradas
 Environment=BASE=${BASE:-https://ticketperu.duckdns.org}
+Environment=ATTACKER_IP=${ATTACKER_IP}
 Environment=DASHBOARD_TLS_CERT=/root/pasarela-entradas/certificados/certificado.pem
 Environment=DASHBOARD_TLS_KEY=/root/pasarela-entradas/certificados/clave.pem
 ExecStart=/usr/bin/python3 /root/pasarela-entradas/scripts/servidor_dashboard_atacante.py
