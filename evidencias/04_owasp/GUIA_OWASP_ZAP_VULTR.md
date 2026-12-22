@@ -54,14 +54,13 @@ curl --tlsv1.3 -Iv https://ticketperu.duckdns.org/api/salud
 
 ## 4. Resultados Reales Ejecutados (22/12/2026 contra `https://ticketperu-2026.duckdns.org`)
 
-- **Resumen OWASP ZAP Baseline (`ghcr.io/zaproxy/zaproxy:stable`):** **`PASS: 60` · `FAIL: 0` · `WARN: 8`** (0 vulnerabilidades Críticas o Altas).
+- **Resumen OWASP ZAP Baseline (`ghcr.io/zaproxy/zaproxy:stable`, tras endurecer Nginx):** **`PASS: 61` · `FAIL: 0` · `WARN: 7`** (0 vulnerabilidades Críticas o Altas; se eliminó `10020` *Multiple X-Frame-Options* y se añadieron `frame-ancestors`, `form-action`, `base-uri` y `object-src` al CSP).
 - **Reportes adjuntos:** [zap_baseline_report.html](zap_baseline_report.html) · [zap_baseline_report.md](zap_baseline_report.md) · [zap_baseline_report.json](zap_baseline_report.json).
 
 | ID ZAP | Alerta | Riesgo ZAP | Recurso | Clasificación | Justificación / Acción |
 |---|---|---|---|---|---|
-| `10055` | CSP: Failure to Define Directive with No Fallback | Medio | `/` | **Confirmado (Mejora)** | Añadir `frame-ancestors 'self'` y `form-action 'self'` en la cabecera `Content-Security-Policy` de Nginx. |
+| `10055` | CSP: Wildcard Directive (`img-src https:`) | Medio | `/` | **Riesgo aceptado** | `frame-ancestors 'self'`, `form-action 'self'` y `object-src 'none'` ya están fijados; `img-src https:` permite afiches externos HTTPS. |
 | `90003` | Sub Resource Integrity (SRI) Attribute Missing | Medio | `/` (`checkout.culqi.com/js/v4`) | **Riesgo aceptado (Tercero)** | Script oficial de Culqi v4 actualizado dinámicamente por la pasarela; fijar hash SRI rompería pagos ante rotaciones de Culqi. |
-| `10020` | Multiple `X-Frame-Options` Header Entries | Medio/Bajo | `/` | **Confirmado (Mejora)** | Tanto el backend Go (`router.go`) como Nginx enviaban `X-Frame-Options: SAMEORIGIN`; dejarlo en una sola capa (o usar `proxy_hide_header` en Nginx). |
 | `10017` | Cross-Domain JavaScript Source File Inclusion | Bajo | `/` (`checkout.culqi.com/js/v4`) | **Falso positivo / Necesario** | Inclusión legítima requerida para tokenización PCI-DSS en el cliente con Culqi Checkout v4. |
 | `90004` | Cross-Origin-Embedder-Policy (COEP) Missing | Bajo | `/`, `/assets/*` | **Riesgo aceptado** | Omitido deliberadamente para permitir el reproductor embebido de Spotify y el modal de Culqi Checkout. |
 | `10015` | Re-examine Cache-control Directives | Informativo | `/` | **Informativo** | Aplica solo al HTML estático; las rutas `/api/*` ya devuelven `Cache-Control: no-store`. |

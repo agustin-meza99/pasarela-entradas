@@ -8,7 +8,7 @@ ZAP by [Checkmarx](https://checkmarx.com/).
 | Risk Level | Number of Alerts |
 | --- | --- |
 | High | 0 |
-| Medium | 5 |
+| Medium | 3 |
 | Low | 4 |
 | Informational | 3 |
 
@@ -38,10 +38,8 @@ ZAP by [Checkmarx](https://checkmarx.com/).
 
 | Name | Risk Level | Number of Instances |
 | --- | --- | --- |
-| CSP: Failure to Define Directive with No Fallback | Medium | 1 |
 | CSP: Wildcard Directive | Medium | 1 |
 | CSP: style-src unsafe-inline | Medium | 1 |
-| Multiple X-Frame-Options Header Entries | Medium | 1 |
 | Sub Resource Integrity Attribute Missing | Medium | 2 |
 | Cross-Domain JavaScript Source File Inclusion | Low | 1 |
 | Cross-Origin-Embedder-Policy Header Missing or Invalid | Low | 1 |
@@ -58,48 +56,6 @@ ZAP by [Checkmarx](https://checkmarx.com/).
 
 
 
-### [ CSP: Failure to Define Directive with No Fallback ](https://www.zaproxy.org/docs/alerts/10055/)
-
-
-
-##### Medium (High)
-
-### Description
-
-The Content Security Policy fails to define one of the directives that has no fallback. Missing/excluding them is the same as allowing anything.
-
-* URL: https://ticketperu-2026.duckdns.org
-  * Node Name: `https://ticketperu-2026.duckdns.org`
-  * Method: `GET`
-  * Parameter: `Content-Security-Policy`
-  * Attack: ``
-  * Evidence: `default-src 'self'; script-src 'self' https://checkout.culqi.com; connect-src 'self' https://api.culqi.com https://checkout.culqi.com; frame-src https://open.spotify.com https://checkout.culqi.com; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; font-src 'self' data:;`
-  * Other Info: `The directive(s): frame-ancestors, form-action, base-uri is/are among the directives that do not fallback to default-src.`
-
-
-Instances: 1
-
-### Solution
-
-Ensure that your web server, application server, load balancer, etc. is properly configured to set the Content-Security-Policy header.
-
-### Reference
-
-
-* [ https://www.w3.org/TR/CSP/ ](https://www.w3.org/TR/CSP/)
-* [ https://caniuse.com/#search=content+security+policy ](https://caniuse.com/#search=content+security+policy)
-* [ https://content-security-policy.com/ ](https://content-security-policy.com/)
-* [ https://github.com/HtmlUnit/htmlunit-csp ](https://github.com/HtmlUnit/htmlunit-csp)
-* [ https://web.dev/articles/csp#resource-options ](https://web.dev/articles/csp#resource-options)
-
-
-#### CWE Id: [ 693 ](https://cwe.mitre.org/data/definitions/693.html)
-
-
-#### WASC Id: 15
-
-#### Source ID: 3
-
 ### [ CSP: Wildcard Directive ](https://www.zaproxy.org/docs/alerts/10055/)
 
 
@@ -115,7 +71,7 @@ Content Security Policy (CSP) is an added layer of security that helps to detect
   * Method: `GET`
   * Parameter: `Content-Security-Policy`
   * Attack: ``
-  * Evidence: `default-src 'self'; script-src 'self' https://checkout.culqi.com; connect-src 'self' https://api.culqi.com https://checkout.culqi.com; frame-src https://open.spotify.com https://checkout.culqi.com; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; font-src 'self' data:;`
+  * Evidence: `default-src 'self'; script-src 'self' https://checkout.culqi.com; connect-src 'self' https://api.culqi.com https://checkout.culqi.com; frame-src https://open.spotify.com https://checkout.culqi.com; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; frame-ancestors 'self'; form-action 'self'; base-uri 'self'; object-src 'none';`
   * Other Info: `The following directives either allow wildcard sources (or ancestors), are not defined, or are overly broadly defined:
 img-src`
 
@@ -158,7 +114,7 @@ Content Security Policy (CSP) is an added layer of security that helps to detect
   * Method: `GET`
   * Parameter: `Content-Security-Policy`
   * Attack: ``
-  * Evidence: `default-src 'self'; script-src 'self' https://checkout.culqi.com; connect-src 'self' https://api.culqi.com https://checkout.culqi.com; frame-src https://open.spotify.com https://checkout.culqi.com; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; font-src 'self' data:;`
+  * Evidence: `default-src 'self'; script-src 'self' https://checkout.culqi.com; connect-src 'self' https://api.culqi.com https://checkout.culqi.com; frame-src https://open.spotify.com https://checkout.culqi.com; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; frame-ancestors 'self'; form-action 'self'; base-uri 'self'; object-src 'none';`
   * Other Info: `style-src includes unsafe-inline.`
 
 
@@ -179,44 +135,6 @@ Ensure that your web server, application server, load balancer, etc. is properly
 
 
 #### CWE Id: [ 693 ](https://cwe.mitre.org/data/definitions/693.html)
-
-
-#### WASC Id: 15
-
-#### Source ID: 3
-
-### [ Multiple X-Frame-Options Header Entries ](https://www.zaproxy.org/docs/alerts/10020/)
-
-
-
-##### Medium (Medium)
-
-### Description
-
-X-Frame-Options (XFO) headers were found, a response with multiple XFO header entries may not be predictably treated by all user-agents.
-
-* URL: https://ticketperu-2026.duckdns.org
-  * Node Name: `https://ticketperu-2026.duckdns.org`
-  * Method: `GET`
-  * Parameter: `x-frame-options`
-  * Attack: ``
-  * Evidence: ``
-  * Other Info: ``
-
-
-Instances: 1
-
-### Solution
-
-Ensure only a single X-Frame-Options header is present in the response.
-
-### Reference
-
-
-* [ https://datatracker.ietf.org/doc/html/rfc7034 ](https://datatracker.ietf.org/doc/html/rfc7034)
-
-
-#### CWE Id: [ 1021 ](https://cwe.mitre.org/data/definitions/1021.html)
 
 
 #### WASC Id: 15

@@ -1,8 +1,8 @@
 {
 	"@programName": "ZAP",
 	"@version": "2.17.1",
-	"@generated": "Tue, 22 Dec 2026 17:07:39",
-	"created": "2026-12-22T17:07:39.737383354Z",
+	"@generated": "Tue, 22 Dec 2026 17:20:24",
+	"created": "2026-12-22T17:20:24.916034593Z",
 	"insights":[
 		{
 			"level": "Info",
@@ -78,36 +78,6 @@
 			"alerts": [ 
 				{
 					"pluginid": "10055",
-					"alertRef": "10055-13",
-					"alert": "CSP: Failure to Define Directive with No Fallback",
-					"name": "CSP: Failure to Define Directive with No Fallback",
-					"riskcode": "2",
-					"confidence": "3",
-					"riskdesc": "Medium (High)",
-					"desc": "<p>The Content Security Policy fails to define one of the directives that has no fallback. Missing/excluding them is the same as allowing anything.</p>",
-					"instances":[ 
-						{
-							"id": "4",
-							"uri": "https://ticketperu-2026.duckdns.org",
-							"nodeName": "https:\/\/ticketperu-2026.duckdns.org",
-							"method": "GET",
-							"param": "Content-Security-Policy",
-							"attack": "",
-							"evidence": "default-src 'self'; script-src 'self' https://checkout.culqi.com; connect-src 'self' https://api.culqi.com https://checkout.culqi.com; frame-src https://open.spotify.com https://checkout.culqi.com; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; font-src 'self' data:;",
-							"otherinfo": "The directive(s): frame-ancestors, form-action, base-uri is/are among the directives that do not fallback to default-src."
-						}
-					],
-					"count": "1",
-					"systemic": false,
-					"solution": "<p>Ensure that your web server, application server, load balancer, etc. is properly configured to set the Content-Security-Policy header.</p>",
-					"otherinfo": "<p>The directive(s): frame-ancestors, form-action, base-uri is/are among the directives that do not fallback to default-src.</p>",
-					"reference": "<p>https://www.w3.org/TR/CSP/</p><p>https://caniuse.com/#search=content+security+policy</p><p>https://content-security-policy.com/</p><p>https://github.com/HtmlUnit/htmlunit-csp</p><p>https://web.dev/articles/csp#resource-options</p>",
-					"cweid": "693",
-					"wascid": "15",
-					"sourceid": "1"
-				},
-				{
-					"pluginid": "10055",
 					"alertRef": "10055-4",
 					"alert": "CSP: Wildcard Directive",
 					"name": "CSP: Wildcard Directive",
@@ -117,13 +87,13 @@
 					"desc": "<p>Content Security Policy (CSP) is an added layer of security that helps to detect and mitigate certain types of attacks. Including (but not limited to) Cross Site Scripting (XSS), and data injection attacks. These attacks are used for everything from data theft to site defacement or distribution of malware. CSP provides a set of standard HTTP headers that allow website owners to declare approved sources of content that browsers should be allowed to load on that page \u2014 covered types are JavaScript, CSS, HTML frames, fonts, images and embeddable objects such as Java applets, ActiveX, audio and video files.</p>",
 					"instances":[ 
 						{
-							"id": "7",
+							"id": "2",
 							"uri": "https://ticketperu-2026.duckdns.org",
 							"nodeName": "https:\/\/ticketperu-2026.duckdns.org",
 							"method": "GET",
 							"param": "Content-Security-Policy",
 							"attack": "",
-							"evidence": "default-src 'self'; script-src 'self' https://checkout.culqi.com; connect-src 'self' https://api.culqi.com https://checkout.culqi.com; frame-src https://open.spotify.com https://checkout.culqi.com; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; font-src 'self' data:;",
+							"evidence": "default-src 'self'; script-src 'self' https://checkout.culqi.com; connect-src 'self' https://api.culqi.com https://checkout.culqi.com; frame-src https://open.spotify.com https://checkout.culqi.com; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; frame-ancestors 'self'; form-action 'self'; base-uri 'self'; object-src 'none';",
 							"otherinfo": "The following directives either allow wildcard sources (or ancestors), are not defined, or are overly broadly defined:\nimg-src"
 						}
 					],
@@ -147,13 +117,13 @@
 					"desc": "<p>Content Security Policy (CSP) is an added layer of security that helps to detect and mitigate certain types of attacks. Including (but not limited to) Cross Site Scripting (XSS), and data injection attacks. These attacks are used for everything from data theft to site defacement or distribution of malware. CSP provides a set of standard HTTP headers that allow website owners to declare approved sources of content that browsers should be allowed to load on that page \u2014 covered types are JavaScript, CSS, HTML frames, fonts, images and embeddable objects such as Java applets, ActiveX, audio and video files.</p>",
 					"instances":[ 
 						{
-							"id": "8",
+							"id": "4",
 							"uri": "https://ticketperu-2026.duckdns.org",
 							"nodeName": "https:\/\/ticketperu-2026.duckdns.org",
 							"method": "GET",
 							"param": "Content-Security-Policy",
 							"attack": "",
-							"evidence": "default-src 'self'; script-src 'self' https://checkout.culqi.com; connect-src 'self' https://api.culqi.com https://checkout.culqi.com; frame-src https://open.spotify.com https://checkout.culqi.com; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; font-src 'self' data:;",
+							"evidence": "default-src 'self'; script-src 'self' https://checkout.culqi.com; connect-src 'self' https://api.culqi.com https://checkout.culqi.com; frame-src https://open.spotify.com https://checkout.culqi.com; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; frame-ancestors 'self'; form-action 'self'; base-uri 'self'; object-src 'none';",
 							"otherinfo": "style-src includes unsafe-inline."
 						}
 					],
@@ -163,36 +133,6 @@
 					"otherinfo": "<p>style-src includes unsafe-inline.</p>",
 					"reference": "<p>https://www.w3.org/TR/CSP/</p><p>https://caniuse.com/#search=content+security+policy</p><p>https://content-security-policy.com/</p><p>https://github.com/HtmlUnit/htmlunit-csp</p><p>https://web.dev/articles/csp#resource-options</p>",
 					"cweid": "693",
-					"wascid": "15",
-					"sourceid": "6"
-				},
-				{
-					"pluginid": "10020",
-					"alertRef": "10020-2",
-					"alert": "Multiple X-Frame-Options Header Entries",
-					"name": "Multiple X-Frame-Options Header Entries",
-					"riskcode": "2",
-					"confidence": "2",
-					"riskdesc": "Medium (Medium)",
-					"desc": "<p>X-Frame-Options (XFO) headers were found, a response with multiple XFO header entries may not be predictably treated by all user-agents.</p>",
-					"instances":[ 
-						{
-							"id": "0",
-							"uri": "https://ticketperu-2026.duckdns.org",
-							"nodeName": "https:\/\/ticketperu-2026.duckdns.org",
-							"method": "GET",
-							"param": "x-frame-options",
-							"attack": "",
-							"evidence": "",
-							"otherinfo": ""
-						}
-					],
-					"count": "1",
-					"systemic": false,
-					"solution": "<p>Ensure only a single X-Frame-Options header is present in the response.</p>",
-					"otherinfo": "",
-					"reference": "<p>https://datatracker.ietf.org/doc/html/rfc7034</p>",
-					"cweid": "1021",
 					"wascid": "15",
 					"sourceid": "6"
 				},
@@ -207,7 +147,7 @@
 					"desc": "<p>The integrity attribute is missing on a script or link tag served by an external server. The integrity tag prevents an attacker who have gained access to this server from injecting a malicious content.</p>",
 					"instances":[ 
 						{
-							"id": "15",
+							"id": "10",
 							"uri": "https://ticketperu-2026.duckdns.org",
 							"nodeName": "https:\/\/ticketperu-2026.duckdns.org",
 							"method": "GET",
@@ -217,7 +157,7 @@
 							"otherinfo": ""
 						},
 						{
-							"id": "16",
+							"id": "12",
 							"uri": "https://ticketperu-2026.duckdns.org",
 							"nodeName": "https:\/\/ticketperu-2026.duckdns.org",
 							"method": "GET",
@@ -234,7 +174,7 @@
 					"reference": "<p>https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Subresource_Integrity</p>",
 					"cweid": "345",
 					"wascid": "15",
-					"sourceid": "6"
+					"sourceid": "1"
 				},
 				{
 					"pluginid": "10017",
@@ -247,7 +187,7 @@
 					"desc": "<p>The page includes one or more script files from a third-party domain.</p>",
 					"instances":[ 
 						{
-							"id": "10",
+							"id": "6",
 							"uri": "https://ticketperu-2026.duckdns.org",
 							"nodeName": "https:\/\/ticketperu-2026.duckdns.org",
 							"method": "GET",
@@ -277,7 +217,7 @@
 					"desc": "<p>Cross-Origin-Embedder-Policy header is a response header that prevents a document from loading any cross-origin resources that don't explicitly grant the document permission (using CORP or CORS).</p>",
 					"instances":[ 
 						{
-							"id": "27",
+							"id": "24",
 							"uri": "https://ticketperu-2026.duckdns.org",
 							"nodeName": "https:\/\/ticketperu-2026.duckdns.org",
 							"method": "GET",
@@ -294,7 +234,7 @@
 					"reference": "<p>https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Cross-Origin-Embedder-Policy</p>",
 					"cweid": "693",
 					"wascid": "14",
-					"sourceid": "6"
+					"sourceid": "1"
 				},
 				{
 					"pluginid": "90004",
@@ -307,7 +247,7 @@
 					"desc": "<p>Cross-Origin-Opener-Policy header is a response header that allows a site to control if others included documents share the same browsing context. Sharing the same browsing context with untrusted documents might lead to data leak.</p>",
 					"instances":[ 
 						{
-							"id": "28",
+							"id": "25",
 							"uri": "https://ticketperu-2026.duckdns.org",
 							"nodeName": "https:\/\/ticketperu-2026.duckdns.org",
 							"method": "GET",
@@ -337,7 +277,7 @@
 					"desc": "<p>Cross-Origin-Resource-Policy header is an opt-in header designed to counter side-channels attacks like Spectre. Resource should be specifically set as shareable amongst different origins.</p>",
 					"instances":[ 
 						{
-							"id": "23",
+							"id": "22",
 							"uri": "https://ticketperu-2026.duckdns.org",
 							"nodeName": "https:\/\/ticketperu-2026.duckdns.org",
 							"method": "GET",
@@ -347,7 +287,7 @@
 							"otherinfo": ""
 						},
 						{
-							"id": "31",
+							"id": "19",
 							"uri": "https://ticketperu-2026.duckdns.org/assets/index-B4M4HxZM.css",
 							"nodeName": "https:\/\/ticketperu-2026.duckdns.org\/assets\/index-B4M4HxZM.css",
 							"method": "GET",
@@ -357,7 +297,7 @@
 							"otherinfo": ""
 						},
 						{
-							"id": "33",
+							"id": "29",
 							"uri": "https://ticketperu-2026.duckdns.org/assets/index-KUzw_sGy.js",
 							"nodeName": "https:\/\/ticketperu-2026.duckdns.org\/assets\/index-KUzw_sGy.js",
 							"method": "GET",
@@ -367,7 +307,7 @@
 							"otherinfo": ""
 						},
 						{
-							"id": "21",
+							"id": "17",
 							"uri": "https://ticketperu-2026.duckdns.org/favicon.svg",
 							"nodeName": "https:\/\/ticketperu-2026.duckdns.org\/favicon.svg",
 							"method": "GET",
@@ -397,7 +337,7 @@
 					"desc": "<p>The application appears to be a modern web application. If you need to explore it automatically then the Client Spider may well be more effective than the standard one.</p>",
 					"instances":[ 
 						{
-							"id": "12",
+							"id": "8",
 							"uri": "https://ticketperu-2026.duckdns.org",
 							"nodeName": "https:\/\/ticketperu-2026.duckdns.org",
 							"method": "GET",
@@ -414,7 +354,7 @@
 					"reference": "",
 					"cweid": "-1",
 					"wascid": "-1",
-					"sourceid": "1"
+					"sourceid": "6"
 				},
 				{
 					"pluginid": "10015",
@@ -427,7 +367,7 @@
 					"desc": "<p>The cache-control header has not been set properly or is missing, allowing the browser and proxies to cache content. For static assets like css, js, or image files this might be intended, however, the resources should be reviewed to ensure that no sensitive content will be cached.</p>",
 					"instances":[ 
 						{
-							"id": "2",
+							"id": "0",
 							"uri": "https://ticketperu-2026.duckdns.org",
 							"nodeName": "https:\/\/ticketperu-2026.duckdns.org",
 							"method": "GET",
@@ -457,7 +397,7 @@
 					"desc": "<p>The response contents are storable by caching components such as proxy servers, and may be retrieved directly from the cache, rather than from the origin server by the caching servers, in response to similar requests from other users. If the response data is sensitive, personal or user-specific, this may result in sensitive information being leaked. In some cases, this may even result in a user gaining complete control of the session of another user, depending on the configuration of the caching components in use in their environment. This is primarily an issue where \"shared\" caching servers such as \"proxy\" caches are configured on the local network. This configuration is typically found in corporate or educational environments, for instance.</p>",
 					"instances":[ 
 						{
-							"id": "22",
+							"id": "20",
 							"uri": "https://ticketperu-2026.duckdns.org",
 							"nodeName": "https:\/\/ticketperu-2026.duckdns.org",
 							"method": "GET",
@@ -467,7 +407,7 @@
 							"otherinfo": "In the absence of an explicitly specified caching lifetime directive in the response, a liberal lifetime heuristic of 1 year was assumed. This is permitted by rfc7234."
 						},
 						{
-							"id": "30",
+							"id": "18",
 							"uri": "https://ticketperu-2026.duckdns.org/assets/index-B4M4HxZM.css",
 							"nodeName": "https:\/\/ticketperu-2026.duckdns.org\/assets\/index-B4M4HxZM.css",
 							"method": "GET",
@@ -477,7 +417,7 @@
 							"otherinfo": "In the absence of an explicitly specified caching lifetime directive in the response, a liberal lifetime heuristic of 1 year was assumed. This is permitted by rfc7234."
 						},
 						{
-							"id": "20",
+							"id": "16",
 							"uri": "https://ticketperu-2026.duckdns.org/favicon.svg",
 							"nodeName": "https:\/\/ticketperu-2026.duckdns.org\/favicon.svg",
 							"method": "GET",
@@ -487,7 +427,7 @@
 							"otherinfo": "In the absence of an explicitly specified caching lifetime directive in the response, a liberal lifetime heuristic of 1 year was assumed. This is permitted by rfc7234."
 						},
 						{
-							"id": "19",
+							"id": "14",
 							"uri": "https://ticketperu-2026.duckdns.org/robots.txt",
 							"nodeName": "https:\/\/ticketperu-2026.duckdns.org\/robots.txt",
 							"method": "GET",
@@ -497,7 +437,7 @@
 							"otherinfo": "In the absence of an explicitly specified caching lifetime directive in the response, a liberal lifetime heuristic of 1 year was assumed. This is permitted by rfc7234."
 						},
 						{
-							"id": "18",
+							"id": "15",
 							"uri": "https://ticketperu-2026.duckdns.org/sitemap.xml",
 							"nodeName": "https:\/\/ticketperu-2026.duckdns.org\/sitemap.xml",
 							"method": "GET",
@@ -514,7 +454,7 @@
 					"reference": "<p>https://datatracker.ietf.org/doc/html/rfc7234</p><p>https://datatracker.ietf.org/doc/html/rfc7231</p><p>https://www.w3.org/Protocols/rfc2616/rfc2616-sec13.html</p>",
 					"cweid": "524",
 					"wascid": "13",
-					"sourceid": "1"
+					"sourceid": "6"
 				}
 			]
 		}
